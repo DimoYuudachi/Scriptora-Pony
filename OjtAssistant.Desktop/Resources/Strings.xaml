@@ -30,8 +30,8 @@
 ・既存処理の調査
 ・調査結果を資料にまとめて中間報告
 ・来週も調査を継続する予定</sys:String>
-    <sys:String x:Key="Prompt.Learned" xml:space="preserve">＋学んだこと</sys:String>
-    <sys:String x:Key="Prompt.Difficult" xml:space="preserve">＋困ったこと</sys:String>
+    <sys:String x:Key="Prompt.Learned" xml:space="preserve">＋できたこと</sys:String>
+    <sys:String x:Key="Prompt.Difficult" xml:space="preserve">＋できなかったこと</sys:String>
     <sys:String x:Key="Prompt.NextWeek" xml:space="preserve">＋来週の予定</sys:String>
     <sys:String x:Key="Work.Additional" xml:space="preserve">追加の指示</sys:String>
     <sys:String x:Key="Work.AdditionalPlaceholder" xml:space="preserve">例：短めにまとめる／課題は丁寧な表現にする</sys:String>
@@ -70,8 +70,8 @@
     <sys:String x:Key="Message.033" xml:space="preserve">ブラウザでChatGPTにログインしてください。</sys:String>
     <sys:String x:Key="Message.034" xml:space="preserve">AIの応答を確認しています…</sys:String>
     <sys:String x:Key="Message.035" xml:space="preserve">ログインをキャンセルしました。</sys:String>
-    <sys:String x:Key="Message.038" xml:space="preserve">学んだこと：</sys:String>
-    <sys:String x:Key="Message.039" xml:space="preserve">困ったこと：</sys:String>
+    <sys:String x:Key="Message.038" xml:space="preserve">できたこと：</sys:String>
+    <sys:String x:Key="Message.039" xml:space="preserve">できなかったこと：</sys:String>
     <sys:String x:Key="Message.040" xml:space="preserve">来週の予定：</sys:String>
     <sys:String x:Key="Message.041" xml:space="preserve">今週の作業内容を入力してください。</sys:String>
     <sys:String x:Key="Message.042" xml:space="preserve">生成できる項目がありません。対象の週を確認してください。</sys:String>
@@ -84,7 +84,7 @@
     <sys:String x:Key="Message.050" xml:space="preserve">Excelファイルに出力しています…</sys:String>
     <sys:String x:Key="Message.051" xml:space="preserve">Excelの出力が完了しました。</sys:String>
     <sys:String x:Key="Message.052" xml:space="preserve">Excelの出力が完了しました。次回の作業に備えて情報を保存しています…</sys:String>
-    <sys:String x:Key="Message.053" xml:space="preserve">Excelの出力が完了しました。</sys:String>
+    <sys:String x:Key="Message.053" xml:space="preserve">Excelを出力し、学習履歴を保存しました。次回の生成時に関連する履歴を自動で参照します。</sys:String>
     <sys:String x:Key="Message.055" xml:space="preserve">生成を中止しています…</sys:String>
     <sys:String x:Key="Message.056" xml:space="preserve">ポニーは草を食べています…</sys:String>
     <sys:String x:Key="Message.057" xml:space="preserve">オン</sys:String>
@@ -98,7 +98,7 @@
     <sys:String x:Key="Result.Succeeded">{0}項目を生成しました。</sys:String>
     <sys:String x:Key="Result.Partial">{0}項目のうち、{1}項目は空欄のままです。</sys:String>
     <sys:String x:Key="Logout.RevocationUnconfirmed">この端末からログアウトしましたが、ChatGPT側の接続解除を確認できませんでした。ChatGPTの設定から接続を解除してください。</sys:String>
-    <sys:String x:Key="Memory.SaveFailed">Excelの出力が完了しました。ただし、次回の作業に使用する情報の保存に失敗しました。</sys:String>
+    <sys:String x:Key="Memory.SaveFailed">Excelの出力が完了しました。ただし、次回の作業に使用する情報を保存できませんでした。{0}</sys:String>
     <sys:String x:Key="Error.OpenDocument">入力画面を開けませんでした。Excelファイルを選び直してください。</sys:String>
     <sys:String x:Key="Error.FileRead">Excelファイルを読み込めませんでした。ファイルの内容と形式を確認してください。</sys:String>
     <sys:String x:Key="Error.FileExport">Excelファイルに出力できませんでした。保存先を確認して、もう一度お試しください。</sys:String>
@@ -135,6 +135,15 @@
     <sys:String x:Key="Progress.DraftPony">ポニーががんばって作っています…</sys:String>
     <sys:String x:Key="Login.CheckingSession">ChatGPTとの接続を確認しています…</sys:String>
     <sys:String x:Key="Login.Reconnected">ChatGPTに接続しました。</sys:String>
-    <sys:String x:Key="About.Title">{0} について</sys:String>
+    <sys:String x:Key="About.Title">{0}について</sys:String>
     <sys:String x:Key="Settings.WindowTitle">設定 - {0}</sys:String>
+    <sys:String x:Key="Memory.SaveFailedDetails">データの保存先を確認し、もう一度お試しください。</sys:String>
+    <sys:String x:Key="Memory.InvalidData">保存データまたはAIの応答を読み取れませんでした。</sys:String>
+    <sys:String x:Key="Progress.FileNotes">ポニーがファイルの内容を整理しています…</sys:String>
+    <sys:String x:Key="Progress.DraftNotes">ポニーが下書きをまとめています…</sys:String>
+    <sys:String x:Key="Memory.LastSave">学習履歴の最終保存：{0:yyyy/MM/dd HH:mm}</sys:String>
+    <sys:String x:Key="Memory.NoSave">学習履歴の保存：なし</sys:String>
+    <sys:String x:Key="Memory.UnknownSave">学習履歴の保存状況を確認できませんでした。</sys:String>
+    <sys:String x:Key="Memory.UsedDates">今回の生成に使用した履歴の保存日：{0}</sys:String>
+    <sys:String x:Key="Memory.Unused">今回の生成に使用した履歴：なし</sys:String>
 </ResourceDictionary>

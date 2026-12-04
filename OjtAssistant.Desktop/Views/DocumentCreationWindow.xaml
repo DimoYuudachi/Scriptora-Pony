@@ -28,10 +28,11 @@
                            Margin="12,8" IsHitTestVisible="False" Visibility="{Binding IsWorkContentEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
             </Grid>
             <WrapPanel Margin="0,8,0,6">
-                <Button Content="{StaticResource Prompt.Learned}" Tag="学んだこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
-                <Button Content="{StaticResource Prompt.Difficult}" Tag="困ったこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
+                <Button Content="{StaticResource Prompt.Learned}" Tag="できたこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
+                <Button Content="{StaticResource Prompt.Difficult}" Tag="できなかったこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
                 <Button Content="{StaticResource Prompt.NextWeek}" Tag="来週の予定" Click="OnInsertPrompt" Padding="9,3" MinHeight="28"/>
             </WrapPanel>
+            <WrapPanel><TextBlock Text="{Binding LastMemorySave}" Margin="0,0,12,0"/><TextBlock Text="{Binding UsedMemoryDates}"/></WrapPanel>
             <Expander x:Name="AdditionalExpander" Header="{StaticResource Work.Additional}" IsExpanded="False" Expanded="OnAdditionalChanged" Collapsed="OnAdditionalChanged">
                 <Grid Margin="0,8,0,0">
                     <TextBox x:Name="AdditionalInput" Text="{Binding AdditionalInstructions, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsBusy}"

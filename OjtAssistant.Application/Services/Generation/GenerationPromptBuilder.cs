@@ -236,9 +236,23 @@ public sealed class GenerationPromptBuilder
     private static object? BuildMemoryPayload(
         ContentGenerationRequest request)
     {
+        return request.Memory is null ? null : GetPromptMemoryEntries(request)
+            .Select(entry => new
+            {
+                entry.Category,
+
+                entry.Title,
+
+                entry.Content
+            })
+            .ToArray();
+    }
+
+    internal static IEnumerable<MemoryEntry> GetPromptMemoryEntries(ContentGenerationRequest request)
+    {
         if (request.Memory is null)
         {
-            return null;
+            return [];
         }
 
         if (request.Memory.Scope != request.Scope)
@@ -258,16 +272,7 @@ public sealed class GenerationPromptBuilder
                 (!entry.RecordDate.HasValue || entry.RecordDate.Value < request.TargetDate) &&
                 CanUseSensitivity(
                     entry.Sensitivity,
-                    request))
-            .Select(entry => new
-            {
-                entry.Category,
-
-                entry.Title,
-
-                entry.Content
-            })
-            .ToArray();
+                    request));
     }
 
     /// <summary>

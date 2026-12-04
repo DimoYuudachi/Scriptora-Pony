@@ -13,11 +13,14 @@ public enum GenerationState { Idle, Loading, Running, LongWait, Cancelling, Succ
 public sealed partial class GenerationActivity : ObservableObject, IDisposable
 {
     private const int LongWaitSeconds = 30;
+    private const int RotationSeconds = 6;
     private readonly UiPreferences preferences;
     private readonly Stopwatch elapsed = new();
     private readonly DispatcherTimer timer;
     private TimeSpan runningStarted;
     private bool longWaitRunning;
+    private string waitingMessageKey = string.Empty;
+    private string? alternateMessageKey;
     private string? longWaitMessageKey;
 
     [ObservableProperty] private GenerationState state;
@@ -56,14 +59,16 @@ public sealed partial class GenerationActivity : ObservableObject, IDisposable
     }
 
     public void Synchronizing() =>
-        BeginPhase(GenerationState.Loading, "Progress.FilePony", "Progress.DraftPony");
+        BeginPhase(GenerationState.Loading, "Progress.FilePony", "Progress.FileNotes", "Progress.FilePony");
 
     public void Generating() =>
-        BeginPhase(GenerationState.Running, "Progress.DraftPony", "Message.056");
+        BeginPhase(GenerationState.Running, "Progress.DraftPony", "Progress.DraftNotes", "Message.056");
 
-    private void BeginPhase(GenerationState phase, string key, string? longWaitKey = null)
+    private void BeginPhase(GenerationState phase, string key, string? alternateKey = null, string? longWaitKey = null)
     {
         runningStarted = elapsed.Elapsed;
+        waitingMessageKey = key;
+        alternateMessageKey = alternateKey;
         longWaitMessageKey = longWaitKey;
         longWaitRunning = false;
         Change(phase, UiText.Get(key));
@@ -86,15 +91,23 @@ public sealed partial class GenerationActivity : ObservableObject, IDisposable
         Change(GenerationState.Cancelling, UiText.Get("Message.055"));
     }
 
-    private void Tick(object? sender, EventArgs args)
+    private void Tick(object? sender, EventArgs args) =>
+        UpdateWaitingMessage((elapsed.Elapsed - runningStarted).TotalSeconds);
+
+    private void UpdateWaitingMessage(double seconds)
     {
-        var seconds = (elapsed.Elapsed - runningStarted).TotalSeconds;
-        if (State is GenerationState.Loading or GenerationState.Running &&
-            longWaitMessageKey is not null && seconds >= LongWaitSeconds)
-            Change(GenerationState.LongWait, UiText.Get(longWaitMessageKey));
+        if (State is GenerationState.Loading or GenerationState.Running)
+        {
+            if (longWaitMessageKey is not null && seconds >= LongWaitSeconds)
+                Change(GenerationState.LongWait, UiText.Get(longWaitMessageKey));
+            else if (alternateMessageKey is not null)
+                Message = UiText.Get(seconds % (RotationSeconds * 2) < RotationSeconds
+                    ? waitingMessageKey : alternateMessageKey);
+        }
 
         if (State != GenerationState.LongWait) return;
-        var running = (elapsed.Elapsed - runningStarted - TimeSpan.FromSeconds(LongWaitSeconds)).TotalSeconds % 12 >= 6;
+        var running = (seconds - LongWaitSeconds) % (RotationSeconds * 2) >= RotationSeconds;
+        Message = UiText.Get(running ? alternateMessageKey! : longWaitMessageKey!);
         if (running == longWaitRunning) return;
         longWaitRunning = running;
         OnPropertyChanged(nameof(HorseState));

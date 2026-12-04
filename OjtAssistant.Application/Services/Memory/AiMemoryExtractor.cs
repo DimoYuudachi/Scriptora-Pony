@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.AI;
@@ -108,23 +108,26 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 
         for (var attempt = 0; ; attempt++)
         {
-            var response = await _provider.GenerateAsync(aiRequest, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+            AiResponse? response = null;
             try
             {
+                response = await _provider.GenerateAsync(aiRequest, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 return _validator.ValidateResult(request, new MemoryExtractionResult {
                     Scope = request.Scope, SourceDraftId = request.Checkpoint.Draft.Id,
                     Candidates = ParseResponse(response.Content, sources)
                 });
             }
-            catch (InvalidDataException exception) when (attempt == 0)
+            catch (Exception exception) when (attempt == 0 &&
+                (exception is InvalidDataException or JsonException || exception.InnerException is JsonException))
             {
                 // One bounded correction, never weaken evidence validation or mark a failed source as analyzed.
-                aiRequest = new AiRequest { RequireJson = true, Temperature = 0.2,
-                    Messages = aiRequest.Messages.Concat(new[] {
-                        new AiMessage(AiRole.Assistant, response.Content),
-                        new AiMessage(AiRole.User, $"検証に失敗しました：{exception.Message} 入力のsourcesにあるsourceIdのみを使用し、正しいJSONを返してください。根拠がなければcandidatesは空にしてください。")
-                    }).ToArray() };
+                var messages = aiRequest.Messages.ToList();
+                if (response is not null)
+                    messages.Add(new AiMessage(AiRole.Assistant, response.Content));
+                messages.Add(new AiMessage(AiRole.User,
+                    "前回の応答を記憶の抽出結果として読み取れませんでした。指定のJSON形式で、入力にあるsourceIdのみを使ってください。根拠がなければcandidatesは空にしてください。"));
+                aiRequest = new AiRequest { RequireJson = true, Temperature = 0.2, Messages = messages };
             }
         }
     }

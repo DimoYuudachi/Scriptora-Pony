@@ -1,4 +1,4 @@
-﻿using OjtAssistant.Application.Services.Memory;
+using OjtAssistant.Application.Services.Memory;
 using OjtAssistant.Core.Models.AI;
 using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Core.Models.Workflow;
@@ -71,6 +71,26 @@ public sealed class AiMemoryExtractorTests
         };
     }
 
+    [Fact]
+    public async Task ExtractAsync_RetriesProviderJsonFailure()
+    {
+        var provider = new JsonFailureProvider();
+        var extractor = new AiMemoryExtractor(provider, new MemoryCandidateValidator());
+        var result = await extractor.ExtractAsync(CreateRequest());
+        Assert.Empty(result.Candidates);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    private sealed class JsonFailureProvider : OjtAssistant.Core.Interfaces.IAiProvider
+    {
+        public int Calls { get; private set; }
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            if (Calls == 1) throw new JsonException("Synthetic malformed response");
+            return Task.FromResult(new AiResponse { Content = """{"candidates":[]}""", ModelName = "test" });
+        }
+    }
     [Fact]
     public async Task ExtractAsync_ReturnsValidCandidate()
     {

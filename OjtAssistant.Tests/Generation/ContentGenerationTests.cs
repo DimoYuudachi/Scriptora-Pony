@@ -636,6 +636,40 @@ public sealed class ContentGenerationTests
             request.TargetFieldIds.ToHashSet(), new HashSet<string> { "fact001" }, new HashSet<string> { routine.Id }));
     }
 
+    [Fact]
+    public async Task WeeklyGenerationLearnsBulletStyleAndRechecksMissingScore()
+    {
+        var sample = Path.Combine(AppContext.BaseDirectory, "TestData", "OjtSample.xlsx");
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.xlsx");
+        try
+        {
+            using (var workbook = new ClosedXML.Excel.XLWorkbook(sample))
+            {
+                foreach (var sheet in workbook.Worksheets.Where(sheet =>
+                    WeeklyReportLearner.IsWeeklySheet(sheet.Name) && sheet.Name != "OJT_261130"))
+                    sheet.Cell("G18").Value = "・手順を確認した";
+                workbook.SaveAs(path);
+            }
+            var document = new OjtAssistant.Infrastructure.Excel.ClosedXmlSpreadsheetReader().Read(path);
+            var template = WeeklyReportLearner.Learn(document, "OJT_261130");
+            var achievement = template.GetAllFields().Single(field => field.Range.Start == new CellPosition(18, 7));
+            var score = template.GetAllFields().Single(field => field.Range.Start == new CellPosition(18, 6));
+            Assert.Contains("70%", score.Instructions);
+            Assert.Contains("改善策・次週の予定は書かない", template.GetAllFields().First(field => field.Name.EndsWith("／課題")).Instructions);
+            string Reply(string id, string value) => JsonSerializer.Serialize(new
+            {
+                fields = new[] { new { fieldId = id, value, evidenceIds = new[] { "fact001" }, reason = "今週の確認結果" } }
+            });
+            var provider = new TestAiProvider(Reply(achievement.Id, "手順を確認した。\n・結果を共有した。"), Reply(score.Id, "75%"));
+            var generator = new AiContentGenerator(provider, _builder, _parser, MemoryProcessingMode.Local);
+            var result = await generator.GenerateAsync(CreateRequest() with { Template = template,
+                TargetFieldIds = [achievement.Id, score.Id], Facts = [new GenerationFact { Id = "fact001", Content = "手順を確認して結果を共有した" }] });
+            Assert.Equal("・手順を確認した\n・結果を共有した", result.Fields.Single(field => field.FieldId == achievement.Id).Value);
+            Assert.Equal("75%", result.Fields.Single(field => field.FieldId == score.Id).Value);
+        }
+        finally { File.Delete(path); }
+    }
+
     private sealed class TestAiProvider : IAiProvider
     {
         private readonly string[] _responses;

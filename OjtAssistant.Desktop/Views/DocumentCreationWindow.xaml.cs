@@ -18,6 +18,7 @@ public partial class DocumentCreationWindow : Window
         MinHeight = Math.Min(MinHeight, MaxHeight);
         Height = Math.Min(Height, MaxHeight);
         DataContext = model;
+        Loaded += async (_, _) => await model.RefreshMemorySaveAsync();
         SizeChanged += (_, _) => UpdateInputLimits();
         model.Activity.PropertyChanged += OnActivityChanged;
         Closed += (_, _) => { model.Activity.PropertyChanged -= OnActivityChanged; model.Activity.Dispose(); };

@@ -26,6 +26,7 @@ public sealed record WorkflowDraft
     public required string SourceFilePath { get; init; }
 
     public required string SourceFileHash { get; init; }
+    public IReadOnlyList<DateOnly> UsedMemoryDates { get; init; } = [];
     public IReadOnlyList<string> MemoryInstructions { get; init; } = Array.Empty<string>();
 
     public DateTimeOffset CreatedAt { get; init; }
