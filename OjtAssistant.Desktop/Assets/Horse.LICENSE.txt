@@ -1,0 +1,5 @@
+Horse.png is pixel artwork redrawn for OjtAssistant from the user's supplied visual specification.
+No third-party asset pack or font is used. The app owner should retain the supplied reference's applicable rights.
+26 x 17 transparent pixels, monochrome #535353, four horizontal frames per action.
+Rows: idle, walk, run, graze, jump once, tilt, head-down, stop.
+Running alternates extended and tucked poses every 150 ms. Draw with integer pixel scaling.

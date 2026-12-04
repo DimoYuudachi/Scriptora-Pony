@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="OjtAssistant.Application/OjtAssistant.Application.csproj" />
+  <Project Path="OjtAssistant.Core/OjtAssistant.Core.csproj" />
+  <Project Path="OjtAssistant.Desktop/OjtAssistant.Desktop.csproj" />
+  <Project Path="OjtAssistant.Infrastructure/OjtAssistant.Infrastructure.csproj" />
+  <Project Path="OjtAssistant.Tests/OjtAssistant.Tests.csproj" />
+</Solution>

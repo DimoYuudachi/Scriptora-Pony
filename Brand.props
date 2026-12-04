@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Product>Scriptora Pony</Product>
+    <AssemblyTitle>$(Product)</AssemblyTitle>
+    <Version>0.1.0-alpha</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Authors>DimoYuudachi</Authors>
+    <Company>$(Authors)</Company>
+    <Copyright>Copyright © 2026 $(Authors). All rights reserved.</Copyright>
+    <Description>AI-Powered Document Assistant</Description>
+    <PackageProjectUrl>https://github.com/$(Authors)</PackageProjectUrl>
+  </PropertyGroup>
+</Project>

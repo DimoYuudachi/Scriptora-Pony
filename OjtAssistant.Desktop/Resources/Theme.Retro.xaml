@@ -1,0 +1,41 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Color x:Key="Color.Ink">#1B1B3A</Color>
+    <SolidColorBrush x:Key="Brush.Ink" Color="{StaticResource Color.Ink}"/>
+    <Color x:Key="Color.Cream">#FFF6E0</Color>
+    <SolidColorBrush x:Key="Brush.Cream" Color="{StaticResource Color.Cream}"/>
+    <Color x:Key="Color.Paper">#FFFFFF</Color>
+    <SolidColorBrush x:Key="Brush.Paper" Color="{StaticResource Color.Paper}"/>
+    <Color x:Key="Color.TextSub">#5B5675</Color>
+    <SolidColorBrush x:Key="Brush.TextSub" Color="{StaticResource Color.TextSub}"/>
+    <Color x:Key="Color.Orange">#FF7A1A</Color>
+    <SolidColorBrush x:Key="Brush.Orange" Color="{StaticResource Color.Orange}"/>
+    <Color x:Key="Color.Green">#3DDC6A</Color>
+    <SolidColorBrush x:Key="Brush.Green" Color="{StaticResource Color.Green}"/>
+    <Color x:Key="Color.Yellow">#FFD21F</Color>
+    <SolidColorBrush x:Key="Brush.Yellow" Color="{StaticResource Color.Yellow}"/>
+    <Color x:Key="Color.Red">#D9262E</Color>
+    <SolidColorBrush x:Key="Brush.Red" Color="{StaticResource Color.Red}"/>
+    <Color x:Key="Color.Cyan">#4FD0FF</Color>
+    <SolidColorBrush x:Key="Brush.Cyan" Color="{StaticResource Color.Cyan}"/>
+    <Color x:Key="Color.Pink">#FF6FA5</Color>
+    <SolidColorBrush x:Key="Brush.Pink" Color="{StaticResource Color.Pink}"/>
+    <Color x:Key="Color.Sky">#9BE0FF</Color>
+    <SolidColorBrush x:Key="Brush.Sky" Color="{StaticResource Color.Sky}"/>
+    <Color x:Key="Color.Dirt">#B5651D</Color>
+    <SolidColorBrush x:Key="Brush.Dirt" Color="{StaticResource Color.Dirt}"/>
+    <Color x:Key="Color.DisabledFill">#EAE1C8</Color>
+    <SolidColorBrush x:Key="Brush.DisabledFill" Color="{StaticResource Color.DisabledFill}"/>
+    <Color x:Key="Color.DisabledText">#7A7590</Color>
+    <SolidColorBrush x:Key="Brush.DisabledText" Color="{StaticResource Color.DisabledText}"/>
+    <Color x:Key="Color.Focus">#7B4DFF</Color>
+    <SolidColorBrush x:Key="Brush.Focus" Color="{StaticResource Color.Focus}"/>
+    <SolidColorBrush x:Key="Brush.Scrim" Color="{StaticResource Color.Ink}" Opacity="0.45"/>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource Color.Orange}"/>
+    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource Color.Cream}"/>
+    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource Color.Ink}"/>
+    <SolidColorBrush x:Key="PrimaryTextBrush" Color="{StaticResource Color.Ink}"/>
+    <SolidColorBrush x:Key="SecondaryTextBrush" Color="{StaticResource Color.TextSub}"/>
+    <FontFamily x:Key="Font.Display">pack://application:,,,/OjtAssistant.Desktop;component/Assets/Fonts/#DotGothic16</FontFamily>
+    <FontFamily x:Key="Font.Body">Yu Gothic UI</FontFamily>
+    <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+</ResourceDictionary>

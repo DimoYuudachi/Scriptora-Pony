@@ -1,0 +1,35 @@
+# Rebuildable outputs and local IDE state
+**/bin/
+**/obj/
+.vs/
+**/TestResults/
+artifacts/
+*.user
+
+# Local task notes and private project memory
+task_plan.md
+findings.md
+progress.md
+/memory/
+
+# Local credentials, data, archives and generated files
+/local-private/
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.log
+*.bin
+*.zip
+*.snupkg
+*.nupkg
+*.xlsx
+!/OjtAssistant.Tests/TestData/OjtSample.xlsx
+*.xls
+*.xlsm
+*.xlsb
+*.suo
+*.cache
+**/coverage*/

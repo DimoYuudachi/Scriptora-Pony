@@ -1,0 +1,137 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using OjtAssistant.Application.Services.Generation;
+using OjtAssistant.Core.Interfaces;
+using OjtAssistant.Core.Models.Documents;
+using OjtAssistant.Core.Models.Generation;
+using OjtAssistant.Core.Models.Memory;
+using OjtAssistant.Core.Models.Templates;
+using OjtAssistant.Core.Models.Workflow;
+
+namespace OjtAssistant.Application.Services.Memory;
+
+/// <summary>Synchronizes changed reports only. Copy lineage is explicit, never inferred from a filename.</summary>
+public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryLearningService learning)
+{
+    public async Task<string> ResolveDocumentIdAsync(MemoryScope scope, string path, CancellationToken cancellationToken = default)
+    {
+        var id = MemoryDocumentIdentity.FromPath(path);
+        var saved = await store.LoadAsync(scope, cancellationToken);
+        if (saved is not null && saved.Scope != scope) throw new UnauthorizedAccessException("記憶の所属範囲が一致しません。");
+        return saved?.DocumentAliases.GetValueOrDefault(id) ?? id;
+    }
+
+    public async Task RegisterCopyAsync(MemoryScope scope, string original, string copy, CancellationToken cancellationToken = default)
+    {
+        var originalId = await ResolveDocumentIdAsync(scope, original, cancellationToken);
+        var copyId = MemoryDocumentIdentity.FromPath(copy);
+        for (var attempt = 0; ; attempt++)
+        {
+            var snapshot = await store.LoadAsync(scope, cancellationToken) ?? MemorySnapshot.CreateEmpty(scope);
+            if (snapshot.DocumentAliases.GetValueOrDefault(copyId) == originalId || copyId == originalId) return;
+            var aliases = snapshot.DocumentAliases.ToDictionary(pair => pair.Key, pair => pair.Value);
+            aliases[copyId] = originalId;
+            try { await store.SaveAsync(snapshot with { DocumentAliases = aliases }, snapshot.Version, "出力文書の関連情報を保存", cancellationToken); return; }
+            catch (MemoryConcurrencyException) when (attempt < 4) { }
+        }
+    }
+
+    public async Task SynchronizeAsync(SpreadsheetDocument document, string path, DateOnly cutoff, MemoryScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        var documentId = await ResolveDocumentIdAsync(scope, path, cancellationToken);
+        await using var lease = await learning.AcquireAsync(scope, "document:" + documentId, cancellationToken);
+        var prefix = $"report:{documentId}:";
+        var filePrefix = MemoryDocumentIdentity.FromPath(path) + ":";
+        var state = await store.LoadAsync(scope, cancellationToken) ?? MemorySnapshot.CreateEmpty(scope);
+        var reports = document.Sheets.Where(sheet => WeeklyReportLearner.IsWeeklySheet(sheet.Name)).OrderBy(sheet => sheet.Name, StringComparer.Ordinal).ToArray();
+        var names = reports.Select(sheet => sheet.Name).ToHashSet(StringComparer.Ordinal);
+        var deleted = state.SourceObservations.Keys.Where(key => key.StartsWith(filePrefix, StringComparison.Ordinal))
+            .Select(key => key[filePrefix.Length..]).Where(name => !names.Contains(name)).ToHashSet(StringComparer.Ordinal);
+        await learning.RemoveMissingAsync(scope, prefix, state.Analyses.Where(record => record.SourceId.StartsWith(prefix, StringComparison.Ordinal) &&
+            !deleted.Contains(record.SourceId[prefix.Length..])).Select(record => record.SourceId).Concat(reports.Select(sheet => prefix + sheet.Name)).ToHashSet(StringComparer.Ordinal), cancellationToken);
+        var observed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var sheet in reports)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            WeeklyReportLearner.TryGetReportDate(sheet.Name, out var date);
+            var structuralHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
+                sheet.Name, sheet.IsHidden,
+                Merged = sheet.MergedRanges.OrderBy(range => range.Start.Row).ThenBy(range => range.Start.Column),
+                Cells = sheet.Cells.OrderBy(cell => cell.Position.Row).ThenBy(cell => cell.Position.Column)
+                    .Select(cell => new { cell.Position, cell.DisplayText, cell.Formula })
+            })));
+            var observationKey = filePrefix + sheet.Name;
+            observed[observationKey] = structuralHash;
+            if (date >= cutoff) continue;
+            // An untouched old copy must not undo learning from a newer export of the same workbook.
+            if (state.SourceObservations.GetValueOrDefault(observationKey) == structuralHash &&
+                state.Analyses.Any(record => record.SourceId == prefix + sheet.Name && record.AnalyzerVersion == AiMemoryExtractor.AnalysisVersion)) continue;
+            var checkpoint = new WorkflowCheckpoint {
+                Draft = new WorkflowDraft {
+                    Scope = scope, SourceFilePath = path, SourceFileHash = structuralHash, TemplateId = "weekly-history",
+                    Template = new TemplateDefinition { Name = sheet.Name, TargetSheetName = sheet.Name, DocumentType = "OJT週報" },
+                    Generation = new ContentGenerationResult { Scope = scope, TemplateId = "weekly-history", TargetDate = date }
+                }, IsCompleted = true, OutputFilePath = path, ApprovedFields = WeeklyReportLearner.GetMemoryFields(sheet)
+            };
+            await learning.LearnAsync(checkpoint, [], prefix + sheet.Name, documentId, date, structuralHash,
+                confirm: true, cancellationToken: cancellationToken);
+        }
+        for (var attempt = 0; ; attempt++)
+        {
+            var snapshot = await store.LoadAsync(scope, cancellationToken) ?? MemorySnapshot.CreateEmpty(scope);
+            var observations = snapshot.SourceObservations.Where(pair => !pair.Key.StartsWith(filePrefix, StringComparison.Ordinal))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            foreach (var pair in observed) observations[pair.Key] = pair.Value;
+            if (observations.Count == snapshot.SourceObservations.Count && observations.All(pair => snapshot.SourceObservations.GetValueOrDefault(pair.Key) == pair.Value)) break;
+            try { await store.SaveAsync(snapshot with { SourceObservations = observations }, snapshot.Version, "文書の変更履歴を保存", cancellationToken); break; }
+            catch (MemoryConcurrencyException) when (attempt < 4) { }
+        }
+    }
+
+    public async Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions,
+        ISpreadsheetReader reader, CancellationToken cancellationToken = default)
+    {
+        if (!checkpoint.IsCompleted || string.IsNullOrWhiteSpace(checkpoint.OutputFilePath))
+            throw new InvalidOperationException("出力が完了していません。");
+        var scope = checkpoint.Draft.Scope;
+        var jobId = "export:" + checkpoint.Draft.Id;
+        if ((await store.LoadAsync(scope, cancellationToken))?.Analyses.Any(record => record.SourceId == jobId) == true) return;
+        await RegisterCopyAsync(scope, checkpoint.Draft.SourceFilePath, checkpoint.OutputFilePath, cancellationToken);
+        var document = await Task.Run(() => reader.Read(checkpoint.OutputFilePath), cancellationToken);
+        await SynchronizeAsync(document, checkpoint.OutputFilePath, checkpoint.Draft.Generation.TargetDate.AddDays(1), scope, cancellationToken);
+        var docId = await ResolveDocumentIdAsync(scope, checkpoint.OutputFilePath, cancellationToken);
+        if (instructions.Count > 0)
+        {
+            var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(instructions)));
+            await learning.LearnAsync(checkpoint, instructions, $"instructions:{docId}:{key}", docId,
+                checkpoint.Draft.Generation.TargetDate, confirm: true, cancellationToken: cancellationToken);
+        }
+        for (var attempt = 0; ; attempt++)
+        {
+            var snapshot = await store.LoadAsync(scope, cancellationToken) ?? MemorySnapshot.CreateEmpty(scope);
+            if (snapshot.Analyses.Any(record => record.SourceId == jobId)) return;
+            var next = snapshot with { Analyses = snapshot.Analyses.Append(new MemoryAnalysisRecord {
+                SourceId = jobId, ContentHash = Convert.ToHexString(SHA256.HashData(checkpoint.Draft.Id.ToByteArray())),
+                AnalyzerVersion = AiMemoryExtractor.AnalysisVersion, DocumentId = docId
+            }).ToArray() };
+            try { await store.SaveAsync(next, snapshot.Version, "出力後の学習完了を保存", cancellationToken); return; }
+            catch (MemoryConcurrencyException) when (attempt < 4) { }
+        }
+    }
+
+    public async Task RecoverExportsAsync(MemoryScope scope, string path, DateOnly cutoff, IWorkflowCheckpointStore checkpoints,
+        ISpreadsheetReader reader, CancellationToken cancellationToken = default)
+    {
+        var docId = await ResolveDocumentIdAsync(scope, path, cancellationToken);
+        var jobs = await checkpoints.ListAsync(scope, cancellationToken);
+        foreach (var checkpoint in jobs.Where(job => job.IsCompleted && job.Draft.Generation.TargetDate < cutoff).OrderBy(job => job.UpdatedAt))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (checkpoint.Draft.Scope != scope) throw new UnauthorizedAccessException("記憶の所属範囲が一致しません。");
+            if (!File.Exists(checkpoint.OutputFilePath) ||
+                await ResolveDocumentIdAsync(scope, checkpoint.Draft.SourceFilePath, cancellationToken) != docId) continue;
+            await LearnExportAsync(checkpoint, checkpoint.Draft.MemoryInstructions, reader, cancellationToken);
+        }
+    }
+}

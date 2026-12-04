@@ -1,0 +1,176 @@
+using Microsoft.Extensions.DependencyInjection;
+using OjtAssistant.Application.Services.Generation;
+using OjtAssistant.Application.Services.History;
+using OjtAssistant.Application.Services.Memory;
+using OjtAssistant.Application.Services.Workflow;
+using OjtAssistant.Application.Services.Writing;
+using OjtAssistant.Core.Interfaces;
+using OjtAssistant.Desktop.ViewModels;
+using OjtAssistant.Infrastructure.Excel;
+using OjtAssistant.Infrastructure.Storage;
+using OjtAssistant.Infrastructure.Storage.Memory;
+using OjtAssistant.Infrastructure.Storage.Templates;
+using System.IO;
+using OjtAssistant.Infrastructure.AI;
+using OjtAssistant.Core.Models.Memory;
+using System.Net.Http;
+using OjtAssistant.Application.Services.Templates;
+
+namespace OjtAssistant.Desktop.Configuration;
+
+/// <summary>
+/// アプリケーションの依存関係を登録する
+/// </summary>
+internal static class ServiceRegistration
+{
+    public static IServiceCollection AddApplicationServices(
+        this IServiceCollection services)
+    {
+        var dataDirectory = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData),
+            "OjtAssistant");
+
+        // Excel読み込み・書き込み
+        services.AddSingleton<ISpreadsheetReader,
+            ClosedXmlSpreadsheetReader>();
+
+        services.AddSingleton<ISpreadsheetWriter,
+            ClosedXmlSpreadsheetWriter>();
+
+        services.AddSingleton<SpreadsheetWritePlanner>();
+
+        // 長期記憶ストレージ
+        services.AddSingleton(new MemoryStorageOptions
+        {
+            RootDirectory = Path.Combine(
+                dataDirectory,
+                "Memory")
+        });
+
+        services.AddSingleton<JsonMemoryStore>();
+
+        services.AddSingleton<IMemoryStore>(provider =>
+            provider.GetRequiredService<JsonMemoryStore>());
+
+        services.AddSingleton<IMemoryVersionStore>(provider =>
+            provider.GetRequiredService<JsonMemoryStore>());
+
+        services.AddSingleton<IMemoryDocumentExporter,
+            MemoryDocumentExporter>();
+
+        // ワークフローチェックポイント
+        services.AddSingleton<IWorkflowCheckpointStore>(
+            _ => new JsonWorkflowCheckpointStore(
+                Path.Combine(
+                    dataDirectory,
+                    "Workflow")));
+
+        services.AddSingleton<WorkflowRecoveryService>();
+
+        // 履歴分析
+        services.AddSingleton<IHistoricalExampleExtractor,
+            HistoricalExampleExtractor>();
+
+        services.AddSingleton<HistoricalExampleAnalyzer>();
+
+        // テンプレート分析
+        services.AddTransient<ITemplateAnalyzer, AiTemplateAnalyzer>();
+        services.AddSingleton<ITemplateAnalysisCache, JsonTemplateAnalysisCache>();
+        services.AddTransient(provider => new CachedTemplateAnalysisService(
+            provider.GetRequiredService<ITemplateAnalysisCache>(),
+            () => provider.GetRequiredService<ITemplateAnalyzer>()));
+
+        // AI生成処理
+        services.AddSingleton<GenerationPromptBuilder>();
+
+        services.AddSingleton<GenerationResponseParser>();
+
+        // 長期記憶管理
+        services.AddSingleton<MemoryAccessPolicy>();
+
+        services.AddSingleton<MemoryRelevanceScorer>();
+
+        services.AddSingleton<IMemoryRetriever, MemoryRetriever>();
+
+        services.AddSingleton<IMemoryContextBuilder, MemoryContextBuilder>();
+
+        services.AddSingleton<MemoryCandidateValidator>();
+
+        services.AddSingleton<MemoryUpdateService>();
+
+        services.AddSingleton<MemoryReviewService>();
+
+        // AI関連のサービス
+        services.AddTransient<IMemoryExtractor, AiMemoryExtractor>();
+
+        services.AddTransient<WorkflowMemoryService>();
+        services.AddTransient<SourceMemoryLearningService>();
+        services.AddTransient<WeeklyHistoryMemoryService>();
+
+        services.AddTransient<IDocumentWorkflowService,
+            DocumentWorkflowService>();
+
+        // HTTPクライアント管理
+        services.AddHttpClient();
+
+        // AI接続設定
+        services.AddSingleton<AiSettings>();
+        services.AddSingleton<UiPreferences>();
+        services.AddSingleton<ChatGptSession>();
+
+        services.AddTransient<AiProviderOptions>(provider =>
+            provider.GetRequiredService<AiSettings>()
+                .GetOptions());
+
+        services.AddSingleton<AiSettingsViewModel>();
+
+        // AI通信サービス
+        services.AddTransient<IAiProvider>(provider =>
+        {
+            var settings =
+                provider.GetRequiredService<AiSettings>();
+
+            if (settings.UseChatGpt)
+            {
+                return new ModelReportingAiProvider(new RefreshingChatGptProvider(
+                    provider.GetRequiredService<ChatGptSession>(), settings), settings,
+                    AiConnectionMethod.ChatGpt, settings.ModelContextVersion);
+            }
+
+            var factory =
+                provider.GetRequiredService<IHttpClientFactory>();
+
+            return new ModelReportingAiProvider(new OpenAiCompatibleProvider(
+                factory.CreateClient(), settings.GetOptions()), settings,
+                AiConnectionMethod.ApiKey, settings.ModelContextVersion);
+        });
+
+        // AI文書生成サービス
+        services.AddTransient<IContentGenerator>(provider =>
+        {
+            var settings =
+                provider.GetRequiredService<AiSettings>();
+
+            var processingMode =
+                settings.UseChatGpt ||
+                !settings.GetOptions().Endpoint.IsLoopback
+                    ? MemoryProcessingMode.ExternalAi
+                    : MemoryProcessingMode.Local;
+
+            return new AiContentGenerator(
+                provider.GetRequiredService<IAiProvider>(),
+                provider.GetRequiredService<GenerationPromptBuilder>(),
+                provider.GetRequiredService<GenerationResponseParser>(),
+                processingMode);
+        });
+        // UI
+        services.AddSingleton<MainWindowViewModel>();
+
+        services.AddSingleton<MainWindow>();
+
+        return services;
+    }
+}
+
+

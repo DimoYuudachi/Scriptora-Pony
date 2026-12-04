@@ -1,0 +1,27 @@
+<Window x:Class="OjtAssistant.Desktop.Views.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:brand="clr-namespace:OjtAssistant.Desktop.Configuration"
+        Style="{StaticResource {x:Type Window}}"
+        Title="{Binding Source={x:Static brand:AppBrand.ProductName}, StringFormat={StaticResource About.Title}}"
+        Icon="{x:Static brand:AppBrand.Icon}" Width="440" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24">
+        <Image Source="{x:Static brand:AppBrand.AboutIcon}" Width="104" Height="68"
+               HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+        <TextBlock Text="{x:Static brand:AppBrand.ProductName}" FontSize="24"
+                   FontFamily="{StaticResource Font.Display}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+        <TextBlock HorizontalAlignment="Center" Margin="0,4,0,12" Text="{Binding Source={x:Static brand:AppBrand.Version}, StringFormat=Version {0}}"/>
+        <TextBlock Text="{x:Static brand:AppBrand.Description}" HorizontalAlignment="Center"/>
+        <TextBlock HorizontalAlignment="Center" Margin="0,12,0,0" Text="{Binding Source={x:Static brand:AppBrand.Developer}, StringFormat=Developed by {0}}"/>
+        <TextBlock Text="{x:Static brand:AppBrand.Copyright}" TextWrapping="Wrap"
+                   TextAlignment="Center" Margin="0,8,0,0"/>
+        <TextBlock HorizontalAlignment="Center" Margin="0,12,0,0">
+            <Run xml:space="preserve" Text="GitHub: "/><Hyperlink NavigateUri="{x:Static brand:AppBrand.GitHubUri}" RequestNavigate="OnGitHub">
+                <Run Text="{x:Static brand:AppBrand.GitHubUrl}"/>
+            </Hyperlink>
+        </TextBlock>
+        <Button Content="{StaticResource Action.Close}" IsCancel="True" IsDefault="True"
+                Click="OnClose" HorizontalAlignment="Right" Margin="0,20,0,0"/>
+    </StackPanel>
+</Window>

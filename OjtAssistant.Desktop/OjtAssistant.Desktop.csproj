@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Brand.props" />
+
+  <PropertyGroup>
+    <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="GitHubUrl" Value="$(PackageProjectUrl)" />
+    <Resource Include="Assets/AppIcon.ico"/>
+    <Resource Include="Assets/AppIcon.png"/>
+    <Resource Include="Assets/Horse.png"/>
+    <Resource Include="Assets/horse_*.png"/>
+    <Resource Include="Assets/Fonts/DotGothic16-Regular.ttf"/>
+    <Content Include="Assets/Fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+  </ItemGroup>
+
+
+
+  <ItemGroup>
+    <ProjectReference Include="..\OjtAssistant.Application\OjtAssistant.Application.csproj" />
+    <ProjectReference Include="..\OjtAssistant.Core\OjtAssistant.Core.csproj" />
+    <ProjectReference Include="..\OjtAssistant.Infrastructure\OjtAssistant.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
+
+
+
+

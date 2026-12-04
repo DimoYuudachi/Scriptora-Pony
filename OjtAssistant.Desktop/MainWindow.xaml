@@ -1,0 +1,47 @@
+<Window x:Class="OjtAssistant.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:brand="clr-namespace:OjtAssistant.Desktop.Configuration"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:OjtAssistant.Desktop.Controls"
+        Style="{StaticResource {x:Type Window}}" Icon="{x:Static brand:AppBrand.Icon}" Title="{x:Static brand:AppBrand.ProductName}" Width="900" MinWidth="720"
+        SizeToContent="Height" WindowStartupLocation="CenterScreen" FocusManager.FocusedElement="{Binding ElementName=FileSelectButton}">
+    <Window.Resources><ui:WeekNameConverter x:Key="WeekName"/></Window.Resources>
+    <StackPanel Margin="28,22">
+        <Grid Margin="0,0,0,16">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border x:Name="AiConnectionStatus" HorizontalAlignment="Right" Background="{StaticResource Brush.Paper}" BorderBrush="{StaticResource Brush.Ink}" BorderThickness="2" Padding="12,8" ToolTip="{Binding ConnectionDescription}">
+                <ui:StatusIndicator Text="{Binding ConnectionName}" State="{Binding ConnectionLight}"/>
+            </Border>
+            <Button Grid.Column="1" Click="OnOpenPreferences" Margin="12,0,0,0" VerticalAlignment="Top">
+                <StackPanel Orientation="Horizontal"><TextBlock Text="⚙" FontFamily="Segoe UI Symbol" Margin="0,0,6,0"/><TextBlock Text="{StaticResource Settings.Title}"/></StackPanel>
+            </Button>
+        </Grid>
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,14,0">
+                    <TextBlock Text="{StaticResource File.Label}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FilePath}"/>
+                    <DockPanel Margin="0,8,0,0">
+                        <TextBlock Text="✓" Foreground="{StaticResource Brush.Ink}" Margin="0,0,8,0" Visibility="{Binding FileLoadedSuccessfully, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Style="{StaticResource OptionalTextStyle}"/>
+                    </DockPanel>
+                </StackPanel>
+                <Button x:Name="FileSelectButton" Grid.Column="1" Content="{Binding FileButton}" Command="{Binding SelectFileCommand}" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+        <Border Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <TextBlock Text="{StaticResource Week.Label}" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                <ComboBox x:Name="WeekSelector" ItemsSource="{Binding Sheets}" SelectedItem="{Binding SelectedSheet}" IsEnabled="{Binding IsFileReady}">
+                    <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource WeekName}}"/></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Text="{Binding SelectedSheet.Name, StringFormat={StaticResource Week.SheetName}}" Foreground="{StaticResource SecondaryTextBrush}" FontSize="12" Margin="0,8,0,0"/>
+            </StackPanel>
+        </Border>
+        <StackPanel HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="{StaticResource Generate.Document}" Command="{Binding OpenDocumentCreationCommand}" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+        </StackPanel>
+        <TextBlock Text="{Binding GenerationMessage}" Foreground="{StaticResource Brush.TextSub}" TextWrapping="Wrap" Margin="0,10,0,0" Style="{StaticResource OptionalTextStyle}"/>
+    </StackPanel>
+</Window>
