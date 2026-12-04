@@ -3,7 +3,7 @@
         xmlns:brand="clr-namespace:OjtAssistant.Desktop.Configuration"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:OjtAssistant.Desktop.Controls"
-        Style="{StaticResource {x:Type Window}}" Icon="{x:Static brand:AppBrand.Icon}" Title="{Binding Source={x:Static brand:AppBrand.ProductName}, StringFormat={StaticResource Generate.WindowTitle}}" Width="420" Height="310"
+        Style="{StaticResource {x:Type Window}}" Icon="{x:Static brand:AppBrand.Icon}" Title="{Binding Source={x:Static brand:AppBrand.ProductName}, StringFormat={StaticResource Generate.Progress}}" Width="420" Height="310"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
     <Grid Margin="20,14">
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

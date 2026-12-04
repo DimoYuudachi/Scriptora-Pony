@@ -61,6 +61,15 @@ internal static class Program
         Directory.CreateDirectory(root);
         try
         {
+            var invalidProfile = Path.Combine(root, "invalid-profile.bin");
+            var protectedNull = System.Security.Cryptography.ProtectedData.Protect(
+                "null"u8.ToArray(), null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(invalidProfile, protectedNull);
+            var recoveredSettings = Settings(invalidProfile);
+            Check(!recoveredSettings.IsConfigured && !string.IsNullOrWhiteSpace(recoveredSettings.RestoreMessage),
+                "A profile containing JSON null prevented settings recovery");
+            Check(File.ReadAllBytes(invalidProfile).SequenceEqual(protectedNull), "Profile recovery overwrote the damaged file");
+
             var horse = new HorseAnimation { State = GenerationState.Running, Animate = true };
             var stage = new Window { Content = horse, Width = 420, Height = 230, ShowInTaskbar = false };
             stage.Show();

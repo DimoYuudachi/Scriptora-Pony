@@ -94,7 +94,7 @@ public sealed class AiSettings
         {
             ReloadSession();
         }
-        catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException || ex is CryptographicException || ex is JsonException) ? true : false)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException or InvalidDataException)
         {
             RestoreMessage = UiText.Get("Settings.RestoreFailed");
         }

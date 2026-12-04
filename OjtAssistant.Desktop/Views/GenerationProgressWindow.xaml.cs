@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using CommunityToolkit.Mvvm.Input;
+using OjtAssistant.Desktop.Configuration;
+using OjtAssistant.Desktop.Resources;
 using OjtAssistant.Desktop.ViewModels;
 
 namespace OjtAssistant.Desktop.Views;
@@ -65,7 +67,7 @@ public partial class GenerationProgressWindow : Window
         if (args.PropertyName != nameof(model.Activity.Message)) return;
         Dispatcher.BeginInvoke(() => {
             if (!IsLoaded) return;
-            Title = (string)FindResource(model.Activity.IsFailed ? "Generate.FailedTitle" : "Generate.Progress");
+            Title = UiText.Format(model.Activity.IsFailed ? "Generate.FailedTitle" : "Generate.Progress", AppBrand.ProductName);
             Height = model.Activity.IsFailed ? 380 : 310;
             if (Owner is not null)
             {

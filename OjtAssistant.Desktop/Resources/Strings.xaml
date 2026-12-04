@@ -40,7 +40,7 @@
     <sys:String x:Key="Result.Content" xml:space="preserve">内容</sys:String>
     <sys:String x:Key="Result.Empty" xml:space="preserve">生成結果がここに表示されます</sys:String>
     <sys:String x:Key="Result.Export" xml:space="preserve">Excelに出力</sys:String>
-    <sys:String x:Key="Generate.Progress" xml:space="preserve">下書きを生成中</sys:String>
+    <sys:String x:Key="Generate.Progress" xml:space="preserve">下書きを生成中 - {0}</sys:String>
     <sys:String x:Key="Generate.Stop" xml:space="preserve">中止</sys:String>
     <sys:String x:Key="Action.Retry" xml:space="preserve">再試行</sys:String>
     <sys:String x:Key="Message.001" xml:space="preserve">Excelファイルを選択してください</sys:String>
@@ -129,7 +129,7 @@
     <sys:String x:Key="Error.AiRequest">現在の設定または入力内容では処理できません。接続設定と入力内容を確認してください。</sys:String>
     <sys:String x:Key="Login.CheckCancelled">AIの接続確認を中止しました。</sys:String>
     <sys:String x:Key="Error.LoginConnection">ログインしましたが、AIの応答を確認できませんでした。もう一度接続をお試しください。</sys:String>
-    <sys:String x:Key="Generate.FailedTitle">生成できませんでした</sys:String>
+    <sys:String x:Key="Generate.FailedTitle">生成できませんでした - {0}</sys:String>
     <sys:String x:Key="Progress.FileChecking">ファイルの中身を確認しています…</sys:String>
     <sys:String x:Key="Progress.FilePony">ポニーが過去の内容を整理しています…</sys:String>
     <sys:String x:Key="Progress.DraftPony">ポニーががんばって作っています…</sys:String>
@@ -137,5 +137,4 @@
     <sys:String x:Key="Login.Reconnected">ChatGPTに接続しました。</sys:String>
     <sys:String x:Key="About.Title">{0} について</sys:String>
     <sys:String x:Key="Settings.WindowTitle">設定 - {0}</sys:String>
-    <sys:String x:Key="Generate.WindowTitle">下書きを生成中 - {0}</sys:String>
 </ResourceDictionary>
