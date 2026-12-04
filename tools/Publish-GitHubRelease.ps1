@@ -10,7 +10,7 @@ $repo = 'DimoYuudachi/Scriptora-Pony-Releases'
 if ($Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?$') { throw 'Expected an Alpha release tag.' }
 $version = $Tag.Substring(1)
 $full = "ScriptoraPony-$version-alpha-full.nupkg"
-$expected = @('ScriptoraPony-alpha-Setup.exe', $full, 'releases.alpha.json', 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS.txt')
+$expected = @('ScriptoraPony-alpha-Portable.zip', $full, 'releases.alpha.json', 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS.txt')
 $files = @(Get-ChildItem -LiteralPath $Directory -Force)
 if ($files.Count -ne $expected.Count -or ($files | Where-Object { $_.PSIsContainer -or $_.Name -cnotin $expected })) {
     throw 'Unexpected public release payload.'
@@ -26,7 +26,7 @@ foreach ($line in (Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt')))
     if ($hash -ine (Get-FileHash -LiteralPath (Join-Path $root $name)).Hash) { throw "Checksum mismatch: $name" }
     $hashes.Add($name, $hash)
 }
-if ($hashes.Count -ne 4) { throw 'A release asset is missing its checksum.' }
+if ($hashes.Count -ne ($expected.Count - 1)) { throw 'A release asset is missing its checksum.' }
 $feed = (Get-Content -LiteralPath (Join-Path $root 'releases.alpha.json') -Raw | ConvertFrom-Json).Assets
 if ($feed.Count -ne 1 -or $feed[0].PackageId -cne 'ScriptoraPony' -or $feed[0].Type -cne 'Full' -or
     $feed[0].Version -cne $version -or $feed[0].FileName -cne $full -or $feed[0].SHA256 -ine $hashes[$full]) {
@@ -58,7 +58,7 @@ foreach ($release in ($releases | Where-Object { !$_.draft -and $_.tag_name -mat
 $assetPaths = @($expected | ForEach-Object { Join-Path $root $_ })
 if (!$existing) {
     $target = Invoke-GitHub @('api', "repos/$repo/commits/$($remote.default_branch)", '--jq', '.sha')
-    $notes = 'Windows x64 Alpha. Download ScriptoraPony-alpha-Setup.exe and verify SHA256SUMS.txt. Installed copies use the Alpha update channel.'
+    $notes = 'Windows x64 Alpha. Extract ScriptoraPony-alpha-Portable.zip, then open Scriptora Pony.exe inside the Scriptora Pony folder. Verify SHA256SUMS.txt. Existing installed copies use the Alpha update channel.'
     Invoke-GitHub (@('release', 'create', $Tag, '--repo', $repo, '--target', $target,
         '--draft', '--prerelease', '--title', "Scriptora Pony $version", '--notes', $notes) + $assetPaths)
 } else {

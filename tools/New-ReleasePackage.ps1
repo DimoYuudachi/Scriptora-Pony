@@ -35,14 +35,21 @@ try {
 
     Copy-Item -LiteralPath $notices -Destination $packages
     $deliverables = @(Get-ChildItem -LiteralPath $packages -File | Where-Object {
-        $_.Name -match '^(?:ScriptoraPony[\w.-]*(?:Setup\.exe|-full\.nupkg)|releases\.alpha\.json|THIRD-PARTY-NOTICES\.txt)$'
+        $_.Name -match '^(?:ScriptoraPony[\w.-]*(?:Portable\.zip|-full\.nupkg)|releases\.alpha\.json|THIRD-PARTY-NOTICES\.txt)$'
     } | Sort-Object Name)
     if ($deliverables.Count -ne 4) { throw "Unexpected release payload: $($deliverables.Name -join ', ')" }
 
     $release = Join-Path $output 'release'
     New-Item -ItemType Directory -Path $release | Out-Null
-    foreach ($file in $deliverables) { Copy-Item -LiteralPath $file.FullName -Destination $release }
-    $deliverables | ForEach-Object {
+    foreach ($file in $deliverables) {
+        $destination = Join-Path $release $file.Name
+        if ($file.Name -eq 'ScriptoraPony-alpha-Portable.zip') {
+            & "$PSScriptRoot/Wrap-PortableZip.ps1" -Source $file.FullName -Destination $destination
+        } else {
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+        }
+    }
+    Get-ChildItem -LiteralPath $release -File | Sort-Object Name | ForEach-Object {
         "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
     } | Set-Content -LiteralPath (Join-Path $release 'SHA256SUMS.txt') -Encoding ascii
     & "$PSScriptRoot/Publish-GitHubRelease.ps1" -Tag "v$version" -Directory $release -VerifyOnly

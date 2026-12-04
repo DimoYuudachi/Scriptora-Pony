@@ -18,7 +18,7 @@
 
 - 使用 Conventional Commits，例如 `fix: handle invalid connection profile` 或 `feat: add a document template`。Release Please 管理 Alpha SemVer、`version.txt`、程序集的 `Brand.props`、manifest、CHANGELOG 及私有 Tag。首次引导目标为 `0.1.0-alpha`，之后按提交推进。
 - PR 和 main 每次运行都会审计 NuGet、编译 Release、执行 .NET 和 WPF 测试、生成 Windows x64 自包含安装包、验证校验值，并在临时安装目录验证 Velopack 全量更新保留用户数据。任意步骤失败都会阻断后续发布。
-- Release Please 合并后，当前工作流校验被标记的源码提交与测试通过的提交一致。公开仓库先生成 Draft，只上传 Setup、完整更新包、Alpha feed、SHA-256 和第三方声明。通过资产清单验证后才公开为 Pre-release。公开 Tag 指向公开仓库的文档提交。
+- Release Please 合并后，当前工作流校验被标记的源码提交与测试通过的提交一致。公开仓库先生成 Draft，只上传免安装 ZIP、完整更新包、Alpha feed、SHA-256 和第三方声明。通过资产清单验证后才公开为 Pre-release。公开 Tag 指向公开仓库的文档提交。
 - 如果私有 Tag 已生成，公开发布因凭据或网络失败，在 Actions 手动运行 **main** 并填写对应的 `retry_tag`，例如 `v0.1.0-alpha`。重试会重新检出该私有 Tag 并执行完整测试，公开已发布版本不会被覆盖。公开 Draft 可以重试上传。
 - 当前产物没有 Authenticode 签名。Windows 可能显示未知发布者或 SmartScreen 提示。只有另行提供可信签名配置后才可对发行版签名。
 
@@ -37,3 +37,5 @@ dotnet test OjtAssistant.Tests -c Release --no-build --no-restore
 最终公开文件位于 `artifacts/local-alpha/release`。许可证声明来自已解析的 NuGet 包、Windows 运行时包及资产许可证。安装升级测试仅在一次性 GitHub 托管 Windows runner 上运行。
 
 安装版会使用公开仓库的 Alpha feed。更新在后台下载，由 Velopack 在下次启动时应用。连接配置、外观和用户记忆继续使用原有的 `%LocalAppData%\OjtAssistant`，应用安装与替换位于独立目录。
+
+用户下载免安装 ZIP，解压后打开内层 Scriptora Pony 文件夹中的 Scriptora Pony.exe，便携版需手动下载新版。设置和记忆仍保存在原有本地目录。ZIP 中的程序未签名，Windows 仍可能显示 SmartScreen 提示。
