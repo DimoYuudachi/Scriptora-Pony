@@ -130,12 +130,10 @@
     <sys:String x:Key="Login.CheckCancelled">AIの接続確認を中止しました。</sys:String>
     <sys:String x:Key="Error.LoginConnection">ログインしましたが、AIの応答を確認できませんでした。もう一度接続をお試しください。</sys:String>
     <sys:String x:Key="Generate.FailedTitle">生成できませんでした</sys:String>
-    <sys:String x:Key="History.Loading">過去の週報を確認しています…</sys:String>
     <sys:String x:Key="Progress.FileChecking">ファイルの中身を確認しています…</sys:String>
     <sys:String x:Key="Progress.FilePony">ポニーが過去の内容を整理しています…</sys:String>
     <sys:String x:Key="Progress.DraftPony">ポニーががんばって作っています…</sys:String>
     <sys:String x:Key="Login.CheckingSession">ChatGPTとの接続を確認しています…</sys:String>
-    <sys:String x:Key="Login.SessionResumed">ChatGPTの接続を再開しました。</sys:String>
     <sys:String x:Key="Login.Reconnected">ChatGPTに接続しました。</sys:String>
     <sys:String x:Key="About.Title">{0} について</sys:String>
     <sys:String x:Key="Settings.WindowTitle">設定 - {0}</sys:String>
