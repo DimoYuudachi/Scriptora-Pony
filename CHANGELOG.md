@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0-alpha.2](https://github.com/DimoYuudachi/Scriptora-Pony/compare/v0.1.0-alpha.1...v0.1.0-alpha.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* improve weekly report generation and memory feedback ([37ec727](https://github.com/DimoYuudachi/Scriptora-Pony/commit/37ec7271e2113c40f92a9678e53d6ae838b086f2))
+* improve weekly report generation and memory feedback ([f1cd0a4](https://github.com/DimoYuudachi/Scriptora-Pony/commit/f1cd0a4ceed1d20ebc5c1efe4ad995c279e34d3d))
+
 ## [0.1.0-alpha.1](https://github.com/DimoYuudachi/Scriptora-Pony/compare/v0.1.0-alpha...v0.1.0-alpha.1) (2026-12-04)
 
 
