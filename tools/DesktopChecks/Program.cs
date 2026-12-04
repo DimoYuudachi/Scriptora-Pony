@@ -185,7 +185,7 @@ internal static class Program
                 var text = blocks.Select(block => block.Text).ToArray();
                 var link = blocks.SelectMany(block => block.Inlines.OfType<System.Windows.Documents.Hyperlink>()).SingleOrDefault();
                 aboutContentVerified = Equals(about.Owner, config) && !config.IsActive &&
-                    about.Icon is not null && text.Contains("Version 0.1.0-alpha") &&
+                    about.Icon is not null && text.Contains($"Version {AppBrand.Version}") &&
                     text.Contains(AppBrand.Copyright) && link?.NavigateUri == AppBrand.GitHubUri;
                 about.Close();
             }, System.Windows.Threading.DispatcherPriority.ContextIdle);
