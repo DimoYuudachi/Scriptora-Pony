@@ -13,6 +13,7 @@ namespace OjtAssistant.Desktop;
 public partial class App : System.Windows.Application
 {
     private ServiceProvider? _serviceProvider;
+    private readonly CancellationTokenSource shutdown = new();
 
     protected override void OnStartup(
         StartupEventArgs e)
@@ -38,6 +39,7 @@ public partial class App : System.Windows.Application
 
             MainWindow.Show();
             _ = ResumeChatGptAsync();
+            _ = AppUpdates.DownloadAsync(shutdown.Token);
         }
         catch (Exception exception)
         {
@@ -98,6 +100,8 @@ public partial class App : System.Windows.Application
     protected override void OnExit(
         ExitEventArgs e)
     {
+        shutdown.Cancel();
+        shutdown.Dispose();
         _serviceProvider?.Dispose();
 
         base.OnExit(e);

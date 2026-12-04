@@ -1,0 +1,13 @@
+{
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "prerelease": true,
+      "prerelease-type": "alpha",
+      "versioning": "prerelease",
+      "extra-files": [{"type": "xml", "path": "Brand.props", "xpath": "/Project/PropertyGroup/Version"}]
+    }
+  },
+  "bootstrap-sha": "66c0bee1a02cab47433fa1c25c97278e1ca28260"
+}

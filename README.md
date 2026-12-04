@@ -16,3 +16,7 @@ dotnet test OjtAssistant.Tests -c Release --no-build --no-restore
 デスクトップの起動プロジェクトは `OjtAssistant.Desktop` です。テスト用 Excel は合成データです。接続情報、作業ファイル、ユーザーの記憶はリポジトリに追加しないでください。
 
 配布と利用時のフィードバックは [Scriptora Pony Releases](https://github.com/DimoYuudachi/Scriptora-Pony-Releases) を利用してください。
+
+## リリース
+
+CI/CD とリポジトリ設定の手順は [リリース手順](docs/releasing.md) を参照してください。
