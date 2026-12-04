@@ -1,4 +1,5 @@
 ﻿using System.Security.Cryptography;
+using OjtAssistant.Application.Services.Generation;
 using OjtAssistant.Application.Services.Writing;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.Generation;
@@ -114,6 +115,8 @@ public sealed class DocumentWorkflowService
             SourceFilePath = sourcePath,
 
             SourceFileHash = originalHash,
+            UsedMemoryDates = GenerationPromptBuilder.GetPromptMemoryEntries(request)
+                .Select(entry => DateOnly.FromDateTime(entry.UpdatedAt.LocalDateTime)).Distinct().OrderDescending().ToArray(),
             MemoryInstructions = request.AdditionalInstructions.Split(["\r\n", "\n"], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
         };
 

@@ -70,6 +70,32 @@ internal static class Program
                 "A profile containing JSON null prevented settings recovery");
             Check(File.ReadAllBytes(invalidProfile).SequenceEqual(protectedNull), "Profile recovery overwrote the damaged file");
 
+            using (var activity = new GenerationActivity(new UiPreferences()))
+            {
+                var advance = typeof(GenerationActivity).GetMethod("UpdateWaitingMessage", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                activity.Start();
+                activity.Generating();
+                advance.Invoke(activity, [6d]);
+                var alternate = activity.Message;
+                advance.Invoke(activity, [12d]);
+                Check(activity.Message != alternate, "Draft text did not rotate");
+                advance.Invoke(activity, [30d]);
+                var waiting = activity.Message;
+                advance.Invoke(activity, [36d]);
+                Check(activity.Message != waiting, "Long wait text froze");
+                advance.Invoke(activity, [42d]);
+                Check(activity.Message == waiting, "Long wait text did not cycle");
+                activity.Synchronizing();
+                advance.Invoke(activity, [6d]);
+                var syncing = activity.Message;
+                advance.Invoke(activity, [12d]);
+                Check(activity.Message != syncing, "File text did not cycle");
+                activity.Cancelling();
+                var stopped = activity.Message;
+                advance.Invoke(activity, [60d]);
+                Check(activity.Message == stopped, "Cancellation text was overwritten");
+            }
+
             var horse = new HorseAnimation { State = GenerationState.Running, Animate = true };
             var stage = new Window { Content = horse, Width = 420, Height = 230, ShowInTaskbar = false };
             stage.Show();
@@ -190,7 +216,7 @@ internal static class Program
                 about.Close();
             }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             aboutEntry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(aboutTitle == AppBrand.ProductName + " について" && aboutContentVerified, $"About dialog metadata or modal behavior is incorrect (title: {aboutTitle}, content: {aboutContentVerified})");
+            Check(aboutTitle == AppBrand.ProductName + "について" && aboutContentVerified, $"About dialog metadata or modal behavior is incorrect (title: {aboutTitle}, content: {aboutContentVerified})");
             ((Expander)config.FindName("ApiExpander")).IsExpanded = true;
             await Task.Delay(100); config.UpdateLayout();
             Check(config.ResizeMode == ResizeMode.CanResize && config.ActualHeight <= SystemParameters.WorkArea.Height, "Settings cannot resize or exceeds screen");

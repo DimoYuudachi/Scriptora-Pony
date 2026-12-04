@@ -19,6 +19,9 @@ public sealed class TemplateField
 
     public bool AllowHistoricalDraft { get; init; }
 
+    public bool UseMiddleDotBullets { get; init; }
+    public bool OmitFinalPeriod { get; init; }
+
     public bool IsRequired { get; init; }
 
     public string Instructions { get; init; } = "";

@@ -131,14 +131,16 @@ public sealed class AiContentGenerator
         var inputTokens = response.InputTokens;
         var outputTokens = response.OutputTokens;
         var covered = WrittenFacts(fields);
-        var omittedRoutine = routineFields.Except(fields.Select(f => f.FieldId)).ToArray();
-        if (weekly && (!allowedEvidenceIds.SetEquals(covered) || omittedRoutine.Length > 0))
+        var firstPassIds = fields.Select(field => field.FieldId).ToHashSet();
+        var omittedRoutine = routineFields.Except(firstPassIds).ToArray();
+        var missingScores = scores.Except(firstPassIds).ToArray();
+        if (weekly && (!allowedEvidenceIds.SetEquals(covered) || omittedRoutine.Length > 0 || missingScores.Length > 0))
         {
             var missing = allowedEvidenceIds.Except(covered);
             var revision = request with
             {
                 AdditionalInstructions = request.AdditionalInstructions + Environment.NewLine +
-                    $"前回の本文で扱っていない事実ID：{string.Join(", ", missing)}。通常記入される未作成欄：{string.Join(", ", omittedRoutine)}。定型草案が自然な欄を補い、無理な記載は省略する。全事実を再確認し、適切な既存欄に具体的な作業を含む完全な下書きを返す。事実同士の因果関係は推測しない。"
+                    $"前回の本文で扱っていない事実ID：{string.Join(", ", missing)}。通常記入される未作成欄：{string.Join(", ", omittedRoutine)}。未記入の習得度：{string.Join(", ", missingScores)}。今週の事実に照らして各項目を再評価する。定型草案が自然な欄を補い、無理な記載は省略する。全事実を再確認し、適切な既存欄に具体的な作業を含む完全な下書きを返す。事実同士の因果関係は推測しない。"
             };
             try
             {
@@ -163,10 +165,11 @@ public sealed class AiContentGenerator
 
         if (weekly)
         {
+            var definitions = targetFields.ToDictionary(field => field.Id);
             fields = fields.Select(field => field with
             {
-                Value = System.Text.RegularExpressions.Regex.Replace(field.Value,
-                    @"\A\s*(・\s*)?【確認用草案】\s*", "$1")
+                Value = FormatWeeklyValue(definitions[field.FieldId], System.Text.RegularExpressions.Regex.Replace(field.Value,
+                    @"\A\s*(・\s*)?【確認用草案】\s*", "$1"))
             }).ToArray();
         }
 
@@ -199,6 +202,21 @@ public sealed class AiContentGenerator
 
             OutputTokens = outputTokens
         };
+    }
+    private static string FormatWeeklyValue(OjtAssistant.Core.Models.Templates.TemplateField field, string value)
+    {
+        if (!field.UseMiddleDotBullets && !field.OmitFinalPeriod) return value;
+        var lines = value.ReplaceLineEndings("\n").Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index].Trim();
+            if (line.Length == 0) continue;
+            if (field.OmitFinalPeriod) line = line.TrimEnd('。', '.');
+            if (field.UseMiddleDotBullets)
+                line = "・" + System.Text.RegularExpressions.Regex.Replace(line, @"^(?:[・•]\s*|[-*]\s+)+", "");
+            lines[index] = line;
+        }
+        return string.Join('\n', lines);
     }
 }
 

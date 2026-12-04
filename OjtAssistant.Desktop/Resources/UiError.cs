@@ -41,6 +41,8 @@ internal static class UiError
             return UiText.Get("Error.Timeout");
         if (exception is HttpRequestException || exception.InnerException is HttpRequestException)
             return UiText.Get("Error.Network");
+        if (fallbackKey == "Memory.SaveFailedDetails" && exception is InvalidDataException)
+            return UiText.Get("Memory.InvalidData");
         if (exception is JsonException || exception is AiProviderException)
             return UiText.Get("Error.AiResponse");
         if (exception is UnauthorizedAccessException && fallbackKey is "Error.FileRead" or "Error.FileExport" or "Error.SettingsSave")

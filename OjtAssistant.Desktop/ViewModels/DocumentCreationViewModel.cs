@@ -35,6 +35,30 @@ public sealed partial class DocumentCreationViewModel
     private WorkflowDraft? _draft;
     private WorkflowCheckpoint? _completedCheckpoint;
 
+    [ObservableProperty] private string lastMemorySave = string.Empty;
+    [ObservableProperty] private string usedMemoryDates = string.Empty;
+    private int memoryReadRevision;
+
+    internal async Task RefreshMemorySaveAsync()
+    {
+        var revision = ++memoryReadRevision;
+        string message;
+        try
+        {
+            var store = _services.GetRequiredService<IMemoryStore>();
+            var snapshot = await store.LoadAsync(_scope);
+            var latest = snapshot?.Entries.Max(entry => (DateTimeOffset?)entry.UpdatedAt);
+            message = latest.HasValue ? UiText.Format("Memory.LastSave", latest.Value.ToLocalTime())
+                : UiText.Get("Memory.NoSave");
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceError("Memory status unavailable ({0}).", exception.GetType().Name);
+            message = UiText.Get("Memory.UnknownSave");
+        }
+        if (revision == memoryReadRevision) LastMemorySave = message;
+    }
+
     public string WeekLabel => UiText.Format("Week.Formatted", TargetDate);
 
     public string TargetSheetName { get; }
@@ -147,6 +171,7 @@ public sealed partial class DocumentCreationViewModel
         var token = cancellation.Token;
         IsBusy = true;
         StatusMessage = string.Empty;
+        UsedMemoryDates = string.Empty;
         _draft = null;
         _completedCheckpoint = null;
         GeneratedFields.Clear();
@@ -217,6 +242,8 @@ public sealed partial class DocumentCreationViewModel
                 });
             }
             _draft = draft;
+            UsedMemoryDates = draft.UsedMemoryDates.Count == 0 ? UiText.Get("Memory.Unused")
+                : UiText.Format("Memory.UsedDates", string.Join("、", draft.UsedMemoryDates.Select(date => date.ToString("yyyy/MM/dd"))));
             var generatedIds = draft.Generation.Fields.Select(field => field.FieldId).ToHashSet();
             var omitted = definitions.Values.Count(field => field.AllowHistoricalDraft && !generatedIds.Contains(field.Id));
             var summary = omitted > 0
@@ -237,6 +264,7 @@ public sealed partial class DocumentCreationViewModel
         }
         finally
         {
+            await RefreshMemorySaveAsync();
             generationCancellation = null;
             IsBusy = false;
 
@@ -378,8 +406,10 @@ public sealed partial class DocumentCreationViewModel
         {
             System.Diagnostics.Trace.TraceError("Memory persistence failed ({0}). {1}",
                 exception.GetType().Name, exception.StackTrace);
-            StatusMessage = UiText.Get("Memory.SaveFailed");
+            StatusMessage = UiText.Format("Memory.SaveFailed",
+                UiError.Message(exception, "Memory.SaveFailedDetails", chatGpt: _settings.UseChatGpt));
         }
+        await RefreshMemorySaveAsync();
     }
 
     private async Task<string> ReadSourceHashAsync(CancellationToken cancellationToken)
