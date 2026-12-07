@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
 using System.Text.Json.Serialization;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.AI;
@@ -13,11 +15,14 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 {
     public const string AnalysisVersion = "memory-sources-v3";
     private readonly IAiProvider _provider;
+    private readonly MemoryProcessingMode _processingMode;
+    private readonly bool _allowExternalProcessing;
     private readonly MemoryCandidateValidator _validator;
 
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web)
         {
+            Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
             UnmappedMemberHandling =
                 JsonUnmappedMemberHandling.Disallow,
 
@@ -70,8 +75,12 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 
     public AiMemoryExtractor(
         IAiProvider provider,
-        MemoryCandidateValidator validator)
+        MemoryCandidateValidator validator,
+        MemoryProcessingMode processingMode = MemoryProcessingMode.Local,
+        bool allowExternalProcessing = false)
     {
+        _processingMode = processingMode;
+        _allowExternalProcessing = allowExternalProcessing;
         _provider = provider
             ?? throw new ArgumentNullException(nameof(provider));
 
@@ -89,6 +98,10 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
         cancellationToken.ThrowIfCancellationRequested();
 
         _validator.ValidateRequest(request);
+
+        // Approved cells and explicit instructions use the same Internal classification as weekly generation.
+        if (!CanSend(MemorySensitivity.Internal))
+            throw new UnauthorizedAccessException("外部AIによる処理が許可されていません。");
 
         var sources = BuildSources(request);
         var aiRequest = new AiRequest
@@ -108,10 +121,9 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 
         for (var attempt = 0; ; attempt++)
         {
-            AiResponse? response = null;
             try
             {
-                response = await _provider.GenerateAsync(aiRequest, cancellationToken);
+                var response = await _provider.GenerateAsync(aiRequest, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 return _validator.ValidateResult(request, new MemoryExtractionResult {
                     Scope = request.Scope, SourceDraftId = request.Checkpoint.Draft.Id,
@@ -123,8 +135,7 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
             {
                 // One bounded correction, never weaken evidence validation or mark a failed source as analyzed.
                 var messages = aiRequest.Messages.ToList();
-                if (response is not null)
-                    messages.Add(new AiMessage(AiRole.Assistant, response.Content));
+                AiMetrics.Retries.Add(1);
                 messages.Add(new AiMessage(AiRole.User,
                     "前回の応答を記憶の抽出結果として読み取れませんでした。指定のJSON形式で、入力にあるsourceIdのみを使ってください。根拠がなければcandidatesは空にしてください。"));
                 aiRequest = new AiRequest { RequireJson = true, Temperature = 0.2, Messages = messages };
@@ -135,6 +146,58 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
     /// <summary>
     /// 抽出元の情報をJSON形式に変換する
     /// </summary>
+    internal async Task<IReadOnlyList<MemoryExtractionResult>?> ExtractReportsAsync(
+        IReadOnlyList<MemoryExtractionRequest> requests, CancellationToken cancellationToken)
+    {
+        if (!CanSend(MemorySensitivity.Internal))
+            throw new UnauthorizedAccessException("外部AIによる処理が許可されていません。");
+
+        var sources = requests.Select(request =>
+        {
+            _validator.ValidateRequest(request);
+            return BuildSources(request);
+        }).ToArray();
+        var prompt = JsonSerializer.Serialize(sources.Select((report, index) => new
+        {
+            ReportId = index,
+            Sources = report.Select(source => new { SourceId = source.Key, Text = source.Value })
+        }), JsonOptions);
+        if (prompt.Length > 24000) return null;
+        var answer = await _provider.GenerateAsync(new AiRequest
+        {
+            RequireJson = true, Temperature = 0.2,
+            Messages = [new AiMessage(AiRole.System, SystemPrompt + """
+
+                各reportIdを独立した週報として分析する。別の週報のsourcesを使わない。
+                回答全体は {"reports":[{"reportId":0,"candidates":[]}]} とする。
+                入力された全reportIdを一度ずつ含める。候補がなければ空配列を返す。
+                """), new AiMessage(AiRole.User, prompt)]
+        }, cancellationToken);
+        using var response = JsonDocument.Parse(answer.Content);
+        if (response.RootElement.ValueKind != JsonValueKind.Object ||
+            !response.RootElement.TryGetProperty("reports", out var reports) ||
+            reports.ValueKind != JsonValueKind.Array || reports.GetArrayLength() != requests.Count)
+            throw new InvalidDataException("一括抽出結果が正しくありません。");
+
+        var results = new MemoryExtractionResult[requests.Count];
+        foreach (var report in reports.EnumerateArray())
+        {
+            if (report.ValueKind != JsonValueKind.Object || !report.TryGetProperty("reportId", out var id) ||
+                id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var index) ||
+                index < 0 || index >= results.Length || results[index] is not null ||
+                !report.TryGetProperty("candidates", out var candidates))
+                throw new InvalidDataException("一括抽出結果の週報IDが正しくありません。");
+            var request = requests[index];
+            results[index] = _validator.ValidateResult(request, new MemoryExtractionResult
+            {
+                Scope = request.Scope,
+                SourceDraftId = request.Checkpoint.Draft.Id,
+                Candidates = ParseResponse(JsonSerializer.Serialize(new { candidates }), sources[index])
+            });
+        }
+        return results;
+    }
+
     private static Dictionary<string, string> BuildSources(MemoryExtractionRequest request)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -153,7 +216,10 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
         return result;
     }
 
-    private static string BuildUserPrompt(
+    private bool CanSend(MemorySensitivity sensitivity) => MemoryAccessPolicy.CanProcess(
+        sensitivity, MemorySensitivity.Internal, _processingMode, _allowExternalProcessing);
+
+    private string BuildUserPrompt(
         MemoryExtractionRequest request, IReadOnlyDictionary<string, string> sources)
     {
         return JsonSerializer.Serialize(
@@ -163,8 +229,8 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 
                 ExistingMemories = request.ExistingMemories
                     .Where(memory =>
-                        memory.Status == MemoryStatus.Confirmed ||
-                        memory.Status == MemoryStatus.PendingReview)
+                        memory.Scope == request.Scope && CanSend(memory.Sensitivity) &&
+                        memory.Status == MemoryStatus.Confirmed)
                     .Select(memory => memory.Content)
             },
             JsonOptions);

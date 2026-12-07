@@ -1,3 +1,5 @@
+using OjtAssistant.Application.Services.Workflow;
+using OjtAssistant.Infrastructure.Storage;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -238,12 +240,12 @@ internal static class Program
             Console.WriteLine("PASS: status read-only, checklist removed, latest week selected, settings capped, fixed one-row footer, embedded font");
 
             var workflow = new Workflow();
-            using var generationServices = new ServiceCollection().AddSingleton(prefs)
-                .AddSingleton<IDocumentWorkflowService>(workflow)
-                .AddSingleton<ITemplateAnalysisCache>(new JsonTemplateAnalysisCache(new MemoryStorageOptions { RootDirectory = root }))
-                .BuildServiceProvider();
-            var document = new ClosedXmlSpreadsheetReader().Read(sample);
-            var generationVm = new DocumentCreationViewModel(generationServices, settings, document, sample, "OJT_261130") {
+            var storageOptions = new MemoryStorageOptions { RootDirectory = root };
+            var checkpoints = new JsonWorkflowCheckpointStore(Path.Combine(root, "workflow"));
+            var documentWorkflow = new WeeklyDocumentWorkflow(workflow, new ClosedXmlSpreadsheetReader(),
+                new JsonTemplateAnalysisCache(storageOptions), new WorkflowRecoveryService(checkpoints), checkpoints);
+            var generationVm = new DocumentCreationViewModel(documentWorkflow,
+                new JsonMemoryStore(storageOptions), prefs, settings, sample, "OJT_261130") {
                 WorkContent = "既存処理を調査し、調査結果を資料にまとめて中間報告した。"
             };
             var page = new DocumentCreationWindow(generationVm) { Height = 700, ShowInTaskbar = false };

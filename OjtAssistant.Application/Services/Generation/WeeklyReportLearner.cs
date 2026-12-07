@@ -26,11 +26,13 @@ public static class WeeklyReportLearner
                 Cells = s.Cells.OrderBy(c => c.Position.Row).ThenBy(c => c.Position.Column)
                     .Select(c => new { c.Position, c.DisplayText, c.Formula }) });
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { Version = "weekly-history-v4", target }));
+        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { Version = "weekly-history-v5", target }));
         foreach (var sheet in sheets)
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(sheet));
         var key = Convert.ToHexString(hash.GetHashAndReset());
         var saved = await cache.LoadAsync(scope, key, cancellationToken);
+        OjtAssistant.Core.Models.AI.AiMetrics.CacheLookups.Add(1, new KeyValuePair<string, object?>("cache", "template"),
+            new KeyValuePair<string, object?>("hit", saved is not null));
         if (saved is not null) return saved;
         var learned = Learn(document, target);
         await cache.SaveAsync(scope, key, learned, cancellationToken);
@@ -71,7 +73,8 @@ public static class WeeklyReportLearner
             var examples = history.OrderByDescending(week => week.Date)
                 .Select(week => week.Entries.GetValueOrDefault(key)?.Value)
                 .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Distinct().Take(3);
+                .Where(value => !string.Equals(value, example?.Value, StringComparison.Ordinal))
+                .Distinct().Take(2);
             var lines = history.SelectMany(week => week.Entries.GetValueOrDefault(key)?.Value
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? []).ToArray();
             var scoreHistory = entry.Column == Score ? history.OrderByDescending(week => week.Date)
@@ -82,7 +85,7 @@ public static class WeeklyReportLearner
             {
                 Id = $"weekly-{position.Row}-{position.Column}",
                 Name = $"{entry.Item}／{entry.Column}",
-                Description = $"目標：{entry.Goal}。参考週の同じ欄：{example?.Value}。過去の記入例：{string.Join(" ／ ", examples)}",
+                Description = $"目標：{entry.Goal}。{(entry.Column == Score ? "" : $"参考週の同じ欄：{example?.Value}。過去の記入例：{string.Join(" ／ ", examples)}")}",
                 UseMiddleDotBullets = entry.Column != Score && lines.Count(line => line.StartsWith('・')) > lines.Length / 2,
                 OmitFinalPeriod = entry.Column != Score && lines.Count(line => !line.EndsWith('。') && !line.EndsWith('.')) > lines.Length / 2,
                 AllowHistoricalDraft = routine,

@@ -95,6 +95,24 @@ public sealed class MemoryRetrieverTests
     }
 
     [Fact]
+    public async Task RetrieveAsync_TemplateRegistrationOnlyLoadsItsWorkspaceAndMatchesTemplate()
+    {
+        var templateId = Guid.NewGuid();
+        var otherTemplate = Guid.NewGuid();
+        var shared = new MemoryScope("user001", "shared");
+        AddSnapshot(_scope, CreateEntry(_scope, "legacy"),
+            CreateEntry(_scope, "first") with { TemplateRegistrationId = templateId },
+            CreateEntry(_scope, "second") with { TemplateRegistrationId = otherTemplate });
+        AddSnapshot(shared, CreateEntry(shared, "shared") with { TemplateRegistrationId = templateId });
+
+        var result = await CreateRetriever()
+            .RetrieveAsync(CreateRequest() with { TemplateRegistrationId = templateId });
+
+        Assert.Equal("first", Assert.Single(result).Content);
+        Assert.Equal(_scope, Assert.Single(_store.RequestedScopes));
+    }
+
+    [Fact]
     public async Task RetrieveAsync_DoesNotLoadOtherUsers()
     {
         var other = new MemoryScope(

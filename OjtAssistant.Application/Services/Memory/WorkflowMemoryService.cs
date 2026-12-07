@@ -1,5 +1,4 @@
-﻿using OjtAssistant.Core.Interfaces;
-using OjtAssistant.Core.Models.Memory;
+﻿using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Core.Models.Workflow;
 
 namespace OjtAssistant.Application.Services.Memory;
@@ -9,29 +8,17 @@ namespace OjtAssistant.Application.Services.Memory;
 /// </summary>
 public sealed class WorkflowMemoryService
 {
-    private readonly IMemoryStore _store;
-    private readonly IMemoryExtractor _extractor;
-    private readonly MemoryUpdateService _updater;
+    private readonly SourceMemoryLearningService _learning;
 
-    public WorkflowMemoryService(
-        IMemoryStore store,
-        IMemoryExtractor extractor,
-        MemoryUpdateService updater)
+    public WorkflowMemoryService(SourceMemoryLearningService learning)
     {
-        _store = store
-            ?? throw new ArgumentNullException(nameof(store));
-
-        _extractor = extractor
-            ?? throw new ArgumentNullException(nameof(extractor));
-
-        _updater = updater
-            ?? throw new ArgumentNullException(nameof(updater));
+        _learning = learning ?? throw new ArgumentNullException(nameof(learning));
     }
 
     /// <summary>
     /// 完了済みタスクから長期記憶を抽出して保存する
     /// </summary>
-    public async Task<MemorySnapshot> LearnAsync(
+    public Task<MemorySnapshot> LearnAsync(
         WorkflowCheckpoint checkpoint,
         IReadOnlyList<string> explicitInstructions,
         CancellationToken cancellationToken = default)
@@ -47,7 +34,7 @@ public sealed class WorkflowMemoryService
                 "未完了のタスクから記憶を抽出できません。");
         }
 
-        return await new SourceMemoryLearningService(_store, _extractor, _updater.Validator).LearnAsync(
+        return _learning.LearnAsync(
             checkpoint, explicitInstructions, "draft:" + checkpoint.Draft.Id, cancellationToken: cancellationToken);
     }
 }

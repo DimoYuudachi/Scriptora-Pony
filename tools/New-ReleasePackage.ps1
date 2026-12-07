@@ -17,6 +17,7 @@ if ($Tag -and $Tag -cne "v$version") { throw "Tag $Tag does not match $version" 
 $output = [IO.Path]::GetFullPath($OutputDirectory, $root)
 if (Test-Path -LiteralPath $output) { throw "Release output already exists: $output" }
 $publish = Join-Path $output 'publish'
+$build = Join-Path $output 'build'
 $packages = Join-Path $output 'packages'
 New-Item -ItemType Directory -Path $packages | Out-Null
 
@@ -24,11 +25,13 @@ Push-Location -LiteralPath $root
 try {
     dotnet tool restore
     if ($LASTEXITCODE -ne 0) { throw 'Velopack tool restore failed.' }
-    dotnet publish OjtAssistant.Desktop -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -p:NuGetAudit=true -p:NuGetAuditMode=all '-p:WarningsAsErrors=NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904' -o $publish
+    # A fresh build prevents publish from reusing assemblies with development PDB paths.
+    dotnet publish OjtAssistant.Desktop -c Release -r win-x64 --self-contained true --artifacts-path $build -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -p:NuGetAudit=true -p:NuGetAuditMode=all '-p:WarningsAsErrors=NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904' -o $publish
     if ($LASTEXITCODE -ne 0) { throw 'Self-contained publish failed.' }
 
     $notices = Join-Path $publish 'THIRD-PARTY-NOTICES.txt'
-    & "$PSScriptRoot/New-ThirdPartyNotices.ps1" -AssetsPath 'OjtAssistant.Desktop/obj/project.assets.json' -OutputPath $notices
+    $assets = Join-Path $build 'obj/OjtAssistant.Desktop/project.assets.json'
+    & "$PSScriptRoot/New-ThirdPartyNotices.ps1" -AssetsPath $assets -OutputPath $notices
 
     dotnet vpk pack --packId ScriptoraPony --packTitle $brand.Project.PropertyGroup.Product --packAuthors $brand.Project.PropertyGroup.Authors --packVersion $version --packDir $publish --mainExe OjtAssistant.Desktop.exe --runtime win-x64 --channel alpha --delta None --icon OjtAssistant.Desktop/Assets/AppIcon.ico --outputDir $packages
     if ($LASTEXITCODE -ne 0) { throw 'Velopack packaging failed.' }

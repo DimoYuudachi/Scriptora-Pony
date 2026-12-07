@@ -10,7 +10,6 @@ public sealed class MemoryUpdateService
 {
     private readonly IMemoryStore _store;
     private readonly MemoryCandidateValidator _validator;
-    internal MemoryCandidateValidator Validator => _validator;
 
     public MemoryUpdateService(
         IMemoryStore store,
@@ -62,9 +61,10 @@ public sealed class MemoryUpdateService
         }
 
         var entries = validated.Candidates
-            .Select(candidate => CreateEntry(
-                candidate,
-                validated));
+            .Select(candidate => MemoryEntryFactory.FromCandidate(validated.Scope, candidate) with
+            {
+                SourceReference = validated.SourceDraftId.ToString("D")
+            });
 
         var updated = snapshot with
         {
@@ -78,59 +78,5 @@ public sealed class MemoryUpdateService
             snapshot.Version,
             $"記憶候補を{validated.Candidates.Count}件追加",
             cancellationToken);
-    }
-
-    /// <summary>
-    /// 記憶候補を永続化モデルに変換する
-    /// </summary>
-    private static MemoryEntry CreateEntry(
-        MemoryCandidate candidate,
-        MemoryExtractionResult result)
-    {
-        return new MemoryEntry
-        {
-            Scope = result.Scope,
-
-            Title = candidate.Title,
-
-            Content = candidate.Content,
-
-            Category = ToCategory(candidate.Kind),
-
-            Source = MemorySource.AiInference,
-
-            Status = MemoryStatus.PendingReview,
-
-            SourceReference =
-                result.SourceDraftId.ToString("D")
-        };
-    }
-
-    /// <summary>
-    /// 記憶候補種別を記憶分類に変換する
-    /// </summary>
-    private static MemoryCategory ToCategory(
-        MemoryCandidateKind kind)
-    {
-        return kind switch
-        {
-            MemoryCandidateKind.UserPreference
-                => MemoryCategory.Preference,
-
-            MemoryCandidateKind.WritingRule
-                => MemoryCategory.TemplateRule,
-
-            MemoryCandidateKind.BusinessKnowledge
-                => MemoryCategory.BusinessKnowledge,
-
-            MemoryCandidateKind.CorrectionExperience
-                => MemoryCategory.Feedback,
-
-            MemoryCandidateKind.TaskBackground
-                => MemoryCategory.Task,
-
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(kind), kind, null)
-        };
     }
 }

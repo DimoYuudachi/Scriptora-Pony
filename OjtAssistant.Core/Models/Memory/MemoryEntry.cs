@@ -26,6 +26,8 @@ public sealed record MemoryEntry
     public string? SourceReference { get; init; }
     public string? Evidence { get; init; }
     public string? DocumentId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TemplateRegistrationId { get; init; }
     public DateOnly? RecordDate { get; init; }
 
     public IReadOnlyList<string> Tags { get; init; }

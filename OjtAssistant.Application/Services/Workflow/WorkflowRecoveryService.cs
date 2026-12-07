@@ -1,5 +1,4 @@
-﻿using System.Security.Cryptography;
-using OjtAssistant.Core.Interfaces;
+﻿using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Core.Models.Workflow;
 using OjtAssistant.Core.Models.Writing;
@@ -115,6 +114,8 @@ public sealed class WorkflowRecoveryService
         var updated = checkpoint with
         {
             ApprovedFields = approvedFields.ToArray(),
+            OutputFilePath = null,
+            PendingOutputHash = null,
 
             Revision = checked(
                 checkpoint.Revision + 1),
@@ -128,6 +129,52 @@ public sealed class WorkflowRecoveryService
             cancellationToken);
 
         return updated;
+    }
+
+    public async Task<WorkflowCheckpoint> PrepareExportAsync(WorkflowCheckpoint checkpoint, string outputPath,
+        SpreadsheetWriteResult staged, CancellationToken cancellationToken = default)
+    {
+        outputPath = Path.GetFullPath(outputPath);
+        if (staged.WrittenCellCount <= 0 || staged.WrittenCellCount != checkpoint.ApprovedFields.Count ||
+            string.Equals(outputPath, Path.GetFullPath(checkpoint.Draft.SourceFilePath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("出力内容が正しくありません。");
+        var hash = await DocumentWorkflowService.CalculateHashAsync(staged.OutputFilePath, cancellationToken);
+        var pending = checkpoint with
+        {
+            OutputFilePath = outputPath,
+            PendingOutputHash = hash,
+            Revision = checked(checkpoint.Revision + 1),
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await _store.SaveAsync(pending, checkpoint.Revision, cancellationToken);
+        return pending;
+    }
+
+    public async Task<WorkflowCheckpoint?> RecoverPublishedExportAsync(WorkflowCheckpoint checkpoint,
+        CancellationToken cancellationToken = default)
+    {
+        if (checkpoint.IsCompleted) return checkpoint;
+        if (checkpoint.PendingOutputHash is null || !File.Exists(checkpoint.OutputFilePath)) return null;
+
+        var path = checkpoint.OutputFilePath!;
+        if (await DocumentWorkflowService.CalculateHashAsync(path, cancellationToken) != checkpoint.PendingOutputHash) return null;
+
+        try
+        {
+            return await CompleteAsync(checkpoint.Draft.Scope, checkpoint.Draft.Id, checkpoint.Revision,
+                new SpreadsheetWriteResult
+                {
+                    PlanId = checkpoint.Draft.Id,
+                    OutputFilePath = path,
+                    WrittenCellCount = checkpoint.ApprovedFields.Count
+                }, cancellationToken);
+        }
+        catch (InvalidOperationException)
+        {
+            var current = await _store.LoadAsync(checkpoint.Draft.Scope, checkpoint.Draft.Id, cancellationToken);
+            if (current is { IsCompleted: true } && current.OutputFilePath == path) return current;
+            throw;
+        }
     }
 
     /// <summary>
@@ -183,6 +230,7 @@ public sealed class WorkflowRecoveryService
         var updated = checkpoint with
         {
             IsCompleted = true,
+            PendingOutputHash = null,
 
             OutputFilePath = outputPath,
 
@@ -241,16 +289,7 @@ public sealed class WorkflowRecoveryService
         WorkflowDraft draft,
         CancellationToken cancellationToken)
     {
-        await using var stream = new FileStream(
-            draft.SourceFilePath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read);
-
-        var hash = Convert.ToHexString(
-            await SHA256.HashDataAsync(
-                stream,
-                cancellationToken));
+        var hash = await DocumentWorkflowService.CalculateHashAsync(draft.SourceFilePath, cancellationToken);
 
         if (!string.Equals(
             hash,

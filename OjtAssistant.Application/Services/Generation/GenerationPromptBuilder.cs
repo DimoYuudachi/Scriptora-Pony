@@ -1,3 +1,4 @@
+using OjtAssistant.Application.Services.Memory;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Encodings.Web;
@@ -90,6 +91,8 @@ public sealed class GenerationPromptBuilder
             })
             .ToArray();
 
+        var historyBudget = Math.Min(8000, request.MaximumPromptCharacters / 5);
+        var seenExamples = new HashSet<(string FieldId, string Value)>();
         var history = request.History?.Examples
             .Where(example =>
                 example.Scope == request.Scope &&
@@ -98,6 +101,7 @@ public sealed class GenerationPromptBuilder
                 CanUseSensitivity(
                     example.Sensitivity,
                     request))
+            .OrderByDescending(example => example.RecordDate)
             .Select(example => new
             {
                 example.RecordDate,
@@ -105,13 +109,21 @@ public sealed class GenerationPromptBuilder
                 Fields = example.Fields
                     .Where(field =>
                         fields.Any(target =>
-                            target.Id == field.FieldId))
+                            target.Id == field.FieldId) && seenExamples.Add((field.FieldId, field.Value.Trim())))
                     .Select(field => new
                     {
                         field.FieldId,
                         field.FieldName,
                         field.Value
-                    })
+                    }).ToArray()
+            })
+            .Where(example =>
+            {
+                if (example.Fields.Length == 0) return false;
+                var size = JsonSerializer.Serialize(example, JsonOptions).Length + 1;
+                if (size > historyBudget) return false;
+                historyBudget -= size;
+                return true;
             })
             .ToArray();
 
@@ -261,7 +273,9 @@ public sealed class GenerationPromptBuilder
                 "メモリの所属範囲が一致しません。");
         }
 
-        return request.Memory.Entries
+        var remaining = Math.Min(8000, request.MaximumPromptCharacters / 5);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var candidates = request.Memory.Entries
             .Where(entry =>
                 entry.Scope.UserId == request.Scope.UserId &&
                 (entry.Scope.WorkspaceId ==
@@ -273,35 +287,24 @@ public sealed class GenerationPromptBuilder
                 CanUseSensitivity(
                     entry.Sensitivity,
                     request));
+
+        var selected = new List<MemoryEntry>();
+        foreach (var entry in candidates)
+        {
+            if (!seen.Add(entry.Content.Trim())) continue;
+            var size = JsonSerializer.Serialize(new { entry.Category, entry.Title, entry.Content }, JsonOptions).Length + 1;
+            if (size > remaining) continue;
+            remaining -= size;
+            selected.Add(entry);
+        }
+        return selected;
     }
 
     /// <summary>
     /// 機密区分に基づいて利用可否を判定する
     /// </summary>
-    private static bool CanUseSensitivity(
-        MemorySensitivity sensitivity,
-        ContentGenerationRequest request)
-    {
-        if (!Enum.IsDefined(sensitivity))
-        {
-            return false;
-        }
-
-        if (sensitivity == MemorySensitivity.Restricted ||
-            sensitivity > request.MaximumSensitivity)
-        {
-            return false;
-        }
-
-        if (request.ProcessingMode ==
-            MemoryProcessingMode.ExternalAi)
-        {
-            return request.AllowExternalProcessing &&
-                   sensitivity <= MemorySensitivity.Internal;
-        }
-
-        return true;
-    }
+    private static bool CanUseSensitivity(MemorySensitivity sensitivity, ContentGenerationRequest request) =>
+        MemoryAccessPolicy.CanProcess(sensitivity, request.MaximumSensitivity, request.ProcessingMode, request.AllowExternalProcessing);
 
     /// <summary>
     /// 生成要求を検証する

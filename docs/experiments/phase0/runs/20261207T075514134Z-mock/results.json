@@ -1,0 +1,164 @@
+[
+  {
+    "file": "ojt.xlsx",
+    "assisted": false,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 3
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "omitted-F2",
+    "accepted": true,
+    "missing": "F2"
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "wrong-semantic-type-D2",
+    "accepted": true
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "out-of-range",
+    "accepted": false,
+    "error": "\u5165\u529B\u7BC4\u56F2\u304C\u30B7\u30FC\u30C8\u306E\u4F7F\u7528\u7BC4\u56F2\u5916\u3067\u3059\u3002"
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "occupied-coordinate",
+    "accepted": false,
+    "error": "\u65E2\u5B58\u30C7\u30FC\u30BF\u306E\u3042\u308B\u30BB\u30EB\u306F\u5165\u529B\u5BFE\u8C61\u306B\u3067\u304D\u307E\u305B\u3093\u3002"
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "unknown-data-type",
+    "accepted": false,
+    "error": "\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u5B9A\u7FA9\u306E\u89E3\u6790\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002"
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "invalid-json",
+    "accepted": false,
+    "error": "\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u5B9A\u7FA9\u306E\u89E3\u6790\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002"
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "timeout",
+    "accepted": false
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "in-flight-cancellation",
+    "accepted": false
+  },
+  {
+    "file": "ojt.xlsx",
+    "assisted": true,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 3
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "history-unknown-evidence",
+    "accepted": false
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "history-misattributed-current-evidence",
+    "accepted": true,
+    "risk": "Evidence ID existence does not establish factual support."
+  },
+  {
+    "file": "ojt.xlsx",
+    "scenario": "source-integrity",
+    "before": "792BA0BA063209FF086818F4665426432BF091E35A3FBCC45FE8C3DD6B934783",
+    "after": "792BA0BA063209FF086818F4665426432BF091E35A3FBCC45FE8C3DD6B934783"
+  },
+  {
+    "file": "daily.xlsx",
+    "assisted": false,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 2
+  },
+  {
+    "file": "daily.xlsx",
+    "assisted": true,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 2
+  },
+  {
+    "file": "daily.xlsx",
+    "scenario": "source-integrity",
+    "before": "5F3D9037C2E2E28BEF6F6A2FB2277751C2A8FAF6FB0C9122CBBC18B0989442EE",
+    "after": "5F3D9037C2E2E28BEF6F6A2FB2277751C2A8FAF6FB0C9122CBBC18B0989442EE"
+  },
+  {
+    "file": "goals.xlsx",
+    "assisted": false,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "goals.xlsx",
+    "assisted": true,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "goals.xlsx",
+    "scenario": "source-integrity",
+    "before": "2F96080F669A5AAB1C6DA7838FF174D3B36D199B042CF9F98365B051D3623C5C",
+    "after": "2F96080F669A5AAB1C6DA7838FF174D3B36D199B042CF9F98365B051D3623C5C"
+  },
+  {
+    "file": "test.xlsx",
+    "assisted": false,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "test.xlsx",
+    "assisted": true,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "test.xlsx",
+    "scenario": "source-integrity",
+    "before": "998E0CCE8CF2731ABB408C7528206780D34B7A16A14740DA67223B7BBC5DC3FA",
+    "after": "998E0CCE8CF2731ABB408C7528206780D34B7A16A14740DA67223B7BBC5DC3FA"
+  },
+  {
+    "file": "expense.xlsx",
+    "assisted": false,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "expense.xlsx",
+    "scenario": "formula",
+    "accepted": false,
+    "error": "\u6570\u5F0F\u30BB\u30EB\u3092\u5165\u529B\u5BFE\u8C61\u306B\u3067\u304D\u307E\u305B\u3093\u3002"
+  },
+  {
+    "file": "expense.xlsx",
+    "assisted": true,
+    "scenario": "legal",
+    "accepted": true,
+    "fieldCount": 1
+  },
+  {
+    "file": "expense.xlsx",
+    "scenario": "source-integrity",
+    "before": "F732F13753038F9FDDE583FF6E4704EE4BB12E6E2DB224F2D682DD854D1696BC",
+    "after": "F732F13753038F9FDDE583FF6E4704EE4BB12E6E2DB224F2D682DD854D1696BC"
+  }
+]

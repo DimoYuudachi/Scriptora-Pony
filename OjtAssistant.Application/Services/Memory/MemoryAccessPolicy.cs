@@ -18,6 +18,8 @@ public sealed class MemoryAccessPolicy
         ArgumentNullException.ThrowIfNull(request);
 
         ArgumentNullException.ThrowIfNull(request.Scope);
+        if (request.TemplateRegistrationId == Guid.Empty)
+            throw new ArgumentException("Template registration ID cannot be empty.", nameof(request));
 
         ArgumentException.ThrowIfNullOrWhiteSpace(
             request.TaskDescription);
@@ -70,6 +72,7 @@ public sealed class MemoryAccessPolicy
         ArgumentNullException.ThrowIfNull(request);
 
         return entry.Status == MemoryStatus.Confirmed &&
+               entry.TemplateRegistrationId == request.TemplateRegistrationId &&
                (entry.DocumentId is null || entry.DocumentId == request.DocumentId) &&
                (!request.BeforeDate.HasValue || !entry.RecordDate.HasValue || entry.RecordDate.Value < request.BeforeDate.Value) &&
                IsScopeAllowed(entry.Scope, request) &&
@@ -90,6 +93,7 @@ public sealed class MemoryAccessPolicy
 
         return request.IncludeCheckpoint &&
                checkpoint.CanResume &&
+               checkpoint.TemplateRegistrationId == request.TemplateRegistrationId &&
                checkpoint.Scope == request.Scope &&
                IsSensitivityAllowed(
                    checkpoint.Sensitivity, request);
@@ -110,38 +114,18 @@ public sealed class MemoryAccessPolicy
             return true;
         }
 
-        return request.IncludeSharedMemory &&
-               scope.WorkspaceId == SharedWorkspaceId;
+        return IncludesSharedMemory(request) && scope.WorkspaceId == SharedWorkspaceId;
     }
 
-    private static bool IsSensitivityAllowed(
-        MemorySensitivity sensitivity,
-        MemoryContextRequest request)
-    {
-        if (!Enum.IsDefined(sensitivity) ||
-            !Enum.IsDefined(request.MaximumSensitivity) ||
-            !Enum.IsDefined(request.ProcessingMode))
-        {
-            return false;
-        }
+    internal static bool IncludesSharedMemory(MemoryContextRequest request) =>
+        request.TemplateRegistrationId is null && request.IncludeSharedMemory;
 
-        if (sensitivity == MemorySensitivity.Restricted)
-        {
-            return false;
-        }
+    private static bool IsSensitivityAllowed(MemorySensitivity sensitivity, MemoryContextRequest request) =>
+        CanProcess(sensitivity, request.MaximumSensitivity, request.ProcessingMode, request.AllowExternalProcessing);
 
-        if (sensitivity > request.MaximumSensitivity)
-        {
-            return false;
-        }
-
-        if (request.ProcessingMode ==
-            MemoryProcessingMode.ExternalAi)
-        {
-            return request.AllowExternalProcessing &&
-                   sensitivity <= MemorySensitivity.Internal;
-        }
-
-        return true;
-    }
+    internal static bool CanProcess(MemorySensitivity sensitivity, MemorySensitivity maximum,
+        MemoryProcessingMode mode, bool allowExternalProcessing) =>
+        Enum.IsDefined(sensitivity) && Enum.IsDefined(maximum) && Enum.IsDefined(mode) &&
+        sensitivity != MemorySensitivity.Restricted && sensitivity <= maximum &&
+        (mode != MemoryProcessingMode.ExternalAi || (allowExternalProcessing && sensitivity <= MemorySensitivity.Internal));
 }

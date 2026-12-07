@@ -1,0 +1,14 @@
+{
+  "mode": "check",
+  "requestedModel": null,
+  "elapsedMs": 0,
+  "error": null,
+  "calls": [
+    {
+      "requestSha256": "867C7B1DEE06BDC36D6EB3B41921B472E172CCB77A33C482BE63467CC289A443",
+      "temperature": null,
+      "response": null
+    }
+  ],
+  "result": null
+}

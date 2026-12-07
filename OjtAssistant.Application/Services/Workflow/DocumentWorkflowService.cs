@@ -301,7 +301,7 @@ public sealed class DocumentWorkflowService
     /// <summary>
     /// ファイルのSHA-256を計算する
     /// </summary>
-    private static async Task<string> CalculateHashAsync(
+    internal static async Task<string> CalculateHashAsync(
         string filePath,
         CancellationToken cancellationToken)
     {
@@ -351,6 +351,11 @@ public sealed class DocumentWorkflowService
             BeforeDate = request.TargetDate,
 
             TaskDescription = taskDescription,
+            Keywords = request.Facts.SelectMany(fact => fact.Content.Split(
+                    [' ', '　', '、', '。', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Where(word => word.Length is >= 2 and <= 40)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(24).ToArray(),
+            MaximumCharacters = Math.Clamp(request.MaximumPromptCharacters / 5, 256, 8000),
 
             IncludeCheckpoint = false,
 

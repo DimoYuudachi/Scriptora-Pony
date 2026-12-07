@@ -1,0 +1,27 @@
+{
+  "mode": "check",
+  "requestedModel": null,
+  "elapsedMs": 37,
+  "error": null,
+  "calls": [],
+  "result": {
+    "id": "9e1a97fa-73a5-4e21-a7d9-efa2f4a8249f",
+    "scope": {
+      "userId": "phase0",
+      "workspaceId": "synthetic"
+    },
+    "templateId": "phase0-ojt",
+    "targetDate": "2026-12-07",
+    "fields": [],
+    "skippedFieldIds": [
+      "weekly-2-4",
+      "weekly-2-5",
+      "weekly-2-6"
+    ],
+    "modelName": "",
+    "inputTokens": null,
+    "outputTokens": null,
+    "generatedAt": "2026-12-07T07:47:13.4151996+00:00",
+    "requiresReview": true
+  }
+}

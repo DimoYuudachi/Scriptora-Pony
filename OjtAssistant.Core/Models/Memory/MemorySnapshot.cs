@@ -33,6 +33,8 @@ public sealed record MemorySnapshot
     public IReadOnlyDictionary<string, string> DocumentAliases { get; init; } = new Dictionary<string, string>();
     public IReadOnlyDictionary<string, string> SourceObservations { get; init; } = new Dictionary<string, string>();
 
+    public IReadOnlyDictionary<string, string> AnalyzedSourceObservations { get; init; } = new Dictionary<string, string>();
+
     /// <summary>
     /// 初期状態のスナップショットを生成する
     /// </summary>

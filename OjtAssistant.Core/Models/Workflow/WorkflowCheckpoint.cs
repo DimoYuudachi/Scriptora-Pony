@@ -25,6 +25,8 @@ public sealed record WorkflowCheckpoint
 
     public string? OutputFilePath { get; init; }
 
+    public string? PendingOutputHash { get; init; }
+
     public long Revision { get; init; } = 1;
 
     public DateTimeOffset UpdatedAt { get; init; }

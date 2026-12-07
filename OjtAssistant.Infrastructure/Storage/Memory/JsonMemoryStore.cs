@@ -11,6 +11,7 @@ namespace OjtAssistant.Infrastructure.Storage.Memory;
 public sealed class JsonMemoryStore
     : IMemoryStore, IMemoryVersionStore, IMemoryAnalysisLock
 {
+    private const int RetainedVersions = 20;
     private readonly MemoryPathResolver _paths;
 
     private readonly MemorySnapshotValidator _validator =
@@ -100,6 +101,7 @@ public sealed class JsonMemoryStore
             snapshot,
             GetLatestVersion(snapshot.Scope),
             changeSummary,
+            actualVersion,
             restoredFromVersion: null,
             cancellationToken);
     }
@@ -194,6 +196,7 @@ public sealed class JsonMemoryStore
             source,
             GetLatestVersion(scope),
             $"バージョン{sourceVersion}から復元",
+            actualVersion,
             sourceVersion,
             cancellationToken);
     }
@@ -205,6 +208,7 @@ public sealed class JsonMemoryStore
         MemorySnapshot snapshot,
         long currentVersion,
         string changeSummary,
+        long previousValidVersion,
         long? restoredFromVersion,
         CancellationToken cancellationToken)
     {
@@ -259,6 +263,16 @@ public sealed class JsonMemoryStore
             path,
             json,
             cancellationToken);
+
+        foreach (var version in GetVersionNumbers(snapshot.Scope).OrderDescending().Skip(RetainedVersions))
+        {
+            if (version == previousValidVersion) continue;
+            try { File.Delete(_paths.GetVersionPath(snapshot.Scope, version)); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Memory version cleanup failed ({0}).", exception.GetType().Name);
+            }
+        }
 
         return nextSnapshot;
     }

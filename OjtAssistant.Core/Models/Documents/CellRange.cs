@@ -32,4 +32,8 @@ public sealed record CellRange
                position.Column >= Start.Column &&
                position.Column <= End.Column;
     }
+
+    public bool Overlaps(CellRange other) =>
+        Start.Row <= other.End.Row && other.Start.Row <= End.Row &&
+        Start.Column <= other.End.Column && other.Start.Column <= End.Column;
 }

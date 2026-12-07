@@ -1,3 +1,4 @@
+using OjtAssistant.Application.Services.Workflow;
 using OjtAssistant.Desktop.Resources;
 using OjtAssistant.Application.Services.Generation;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -141,9 +142,10 @@ public sealed partial class MainWindowViewModel
             GenerationMessage = string.Empty;
             NeedsAiConnection = false;
             var viewModel = new DocumentCreationViewModel(
-                _serviceProvider,
+                _serviceProvider.GetRequiredService<WeeklyDocumentWorkflow>(),
+                _serviceProvider.GetRequiredService<IMemoryStore>(),
+                _serviceProvider.GetRequiredService<UiPreferences>(),
                 _aiSettings,
-                Document,
                 FilePath,
                 SelectedSheet.Name);
 

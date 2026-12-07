@@ -50,6 +50,39 @@ public sealed class IncrementalHistoryMemoryTests : IDisposable
     { using var book = new XLWorkbook(Book); action(book); book.Save(); }
 
     [Fact]
+    public async Task BoundedBatchLearnsEachReportAndSkipsUnchangedReportsOnRestart()
+    {
+        WeeklyHistoryMemoryService CreateService() => new(Store, new SourceMemoryLearningService(Store,
+            new AiMemoryExtractor(ai, new MemoryCandidateValidator()), new MemoryCandidateValidator()), reportBatchSize: 3);
+        var reader = new ClosedXmlSpreadsheetReader();
+        var cutoff = new DateOnly(2026, 11, 23);
+
+        await CreateService().SynchronizeAsync(reader.Read(Book), Book, cutoff, scope);
+        Assert.Equal(1, ai.Calls);
+        var saved = (await Store.LoadAsync(scope))!;
+        Assert.Equal(2, saved.Analyses.Count);
+        Assert.Equal(2, saved.Entries.Select(entry => entry.RecordDate).Distinct().Count());
+
+        await CreateService().SynchronizeAsync(reader.Read(Book), Book, cutoff, scope);
+        Assert.Equal(1, ai.Calls);
+        Assert.Equal(saved.Version, (await Store.LoadAsync(scope))!.Version);
+    }
+
+    [Fact]
+    public async Task MalformedBatchFallsBackToIndividualReports()
+    {
+        ai.InvalidBatch = true;
+        var service = new WeeklyHistoryMemoryService(Store, new SourceMemoryLearningService(Store,
+            new AiMemoryExtractor(ai, new MemoryCandidateValidator()), new MemoryCandidateValidator()), reportBatchSize: 3);
+
+        await service.SynchronizeAsync(new ClosedXmlSpreadsheetReader().Read(Book), Book,
+            new DateOnly(2026, 11, 23), scope);
+
+        Assert.Equal(3, ai.Calls);
+        Assert.Equal(2, (await Store.LoadAsync(scope))!.Analyses.Count);
+    }
+
+    [Fact]
     public async Task RestartDoesNotAnalyzeUnchangedHistoryOrCreateVersions()
     {
         await Sync(); var first = await Store.LoadAsync(scope);
@@ -59,6 +92,18 @@ public sealed class IncrementalHistoryMemoryTests : IDisposable
         Assert.Equal(first!.Version, loaded!.Version);
         Assert.Equal(2, loaded.Analyses.Count);
         Assert.All(loaded.Entries, entry => { Assert.Equal(MemoryStatus.Confirmed, entry.Status); Assert.NotEmpty(entry.Evidence!); });
+    }
+
+    [Fact]
+    public async Task AChangedReportObservedAtTheCutoffIsLearnedLater()
+    {
+        await Sync();
+        Change(book => book.Worksheet("OJT_261109").Cell("G5").Value = "変更したレビュー結果");
+        await Sync(cutoff: new DateOnly(2026, 11, 9));
+        Assert.Equal(2, ai.Calls);
+        await Sync();
+        Assert.Equal(3, ai.Calls);
+        Assert.Contains((await Store.LoadAsync(scope))!.Entries, entry => entry.Content == "変更したレビュー結果");
     }
 
     [Fact]
@@ -319,6 +364,7 @@ public sealed class IncrementalHistoryMemoryTests : IDisposable
     private sealed class MockAi : IAiProvider
     {
         public int Calls;
+        public bool InvalidBatch;
         public int? FailOnCall;
         public int? InvalidOnCall;
         public bool AlwaysInvalid;
@@ -332,10 +378,26 @@ public sealed class IncrementalHistoryMemoryTests : IDisposable
             if (Block) await Task.Delay(Timeout.Infinite, token);
             if (call == FailOnCall) throw new IOException("mock interruption");
             using var input = JsonDocument.Parse(request.Messages[1].Content);
+            if (input.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                if (InvalidBatch) return new AiResponse { ModelName = "mock-memory", Content = "[]" };
+                var reports = input.RootElement.EnumerateArray().Select(report =>
+                {
+                    var item = report.GetProperty("sources")[0];
+                    return new
+                    {
+                        reportId = report.GetProperty("reportId").GetInt32(),
+                        candidates = new[] { new { kind = "WritingRule", title = "記入例",
+                            content = item.GetProperty("text").GetString(), sourceId = item.GetProperty("sourceId").GetString(),
+                            confidence = 0.9, isExplicitlyStated = true } }
+                    };
+                });
+                return new AiResponse { ModelName = "mock-memory", Content = JsonSerializer.Serialize(new { reports }) };
+            }
             var source = input.RootElement.GetProperty("sources")[0];
             var id = AlwaysInvalid || call == InvalidOnCall ? "does-not-exist" : source.GetProperty("sourceId").GetString();
             return new AiResponse { ModelName = "mock-memory", Content = Empty ? "{\"candidates\":[]}" : JsonSerializer.Serialize(new {
-                candidates = new[] { new { kind = "WritingRule", title = "記入例", content = "記入例：" + source.GetProperty("text").GetString(), sourceId = id, confidence = 0.9, isExplicitlyStated = false } }
+                candidates = new[] { new { kind = "WritingRule", title = "記入例", content = source.GetProperty("text").GetString(), sourceId = id, confidence = 0.9, isExplicitlyStated = true } }
             }) };
         }
     }

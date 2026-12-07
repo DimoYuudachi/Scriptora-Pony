@@ -3,19 +3,12 @@ using System.Collections.ObjectModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
-using OjtAssistant.Application.Services.Memory;
-using OjtAssistant.Application.Services.Generation;
 using OjtAssistant.Application.Services.Workflow;
 using OjtAssistant.Core.Interfaces;
-using OjtAssistant.Core.Models.Documents;
-using OjtAssistant.Core.Models.Generation;
 using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Core.Models.Workflow;
 using OjtAssistant.Desktop.Configuration;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace OjtAssistant.Desktop.ViewModels;
 
@@ -25,9 +18,9 @@ namespace OjtAssistant.Desktop.ViewModels;
 public sealed partial class DocumentCreationViewModel
     : ObservableObject
 {
-    private readonly IServiceProvider _services;
+    private readonly WeeklyDocumentWorkflow _workflow;
+    private readonly IMemoryStore _memoryStore;
     private readonly AiSettings _settings;
-    private readonly SpreadsheetDocument _document;
     private readonly string _sourceFilePath;
     private readonly MemoryScope _scope;
     private CancellationTokenSource? generationCancellation;
@@ -45,8 +38,7 @@ public sealed partial class DocumentCreationViewModel
         string message;
         try
         {
-            var store = _services.GetRequiredService<IMemoryStore>();
-            var snapshot = await store.LoadAsync(_scope);
+            var snapshot = await _memoryStore.LoadAsync(_scope);
             var latest = snapshot?.Entries.Max(entry => (DateTimeOffset?)entry.UpdatedAt);
             message = latest.HasValue ? UiText.Format("Memory.LastSave", latest.Value.ToLocalTime())
                 : UiText.Get("Memory.NoSave");
@@ -89,18 +81,17 @@ public sealed partial class DocumentCreationViewModel
     private string outputFilePath = string.Empty;
 
     public DocumentCreationViewModel(
-        IServiceProvider services,
+        WeeklyDocumentWorkflow workflow,
+        IMemoryStore memoryStore,
+        UiPreferences preferences,
         AiSettings settings,
-        SpreadsheetDocument document,
         string sourceFilePath,
         string targetSheetName)
     {
-
-
-        _services = services;
-        Activity = new GenerationActivity(services.GetRequiredService<UiPreferences>());
+        _workflow = workflow;
+        _memoryStore = memoryStore;
+        Activity = new GenerationActivity(preferences);
         _settings = settings;
-        _document = document;
         _sourceFilePath = sourceFilePath;
         TargetSheetName = targetSheetName;
         if (DateTime.TryParseExact(targetSheetName, "'OJT_'yyMMdd",
@@ -110,14 +101,6 @@ public sealed partial class DocumentCreationViewModel
         _scope = new MemoryScope(
             settings.MemoryUserId,
             "default");
-    }
-
-    private MemoryProcessingMode GetProcessingMode()
-    {
-        return _settings.UseChatGpt ||
-               !_settings.GetOptions().Endpoint.IsLoopback
-            ? MemoryProcessingMode.ExternalAi
-            : MemoryProcessingMode.Local;
     }
 
     /// <summary>
@@ -180,54 +163,17 @@ public sealed partial class DocumentCreationViewModel
 
         try
         {
-            var source = await Task.Run(async () => {
-                var before = await ReadSourceHashAsync(token);
-                var fresh = _services.GetService<ISpreadsheetReader>()?.Read(_sourceFilePath) ?? _document;
-                if (before != await ReadSourceHashAsync(token)) throw new InvalidDataException("元のファイルが変更されています。ファイルを選び直してください。");
-                return (Document: fresh, Hash: before);
-            }, token);
-            var history = _services.GetService<WeeklyHistoryMemoryService>();
-            if (history is not null)
-            {
-                Activity.Synchronizing();
-                var checkpoints = _services.GetService<IWorkflowCheckpointStore>();
-                var reader = _services.GetService<ISpreadsheetReader>();
-                if (checkpoints is not null && reader is not null)
-                    await Task.Run(() => history.RecoverExportsAsync(_scope, _sourceFilePath, DateOnly.FromDateTime(TargetDate), checkpoints, reader, token), token);
-                await Task.Run(() => history.SynchronizeAsync(source.Document, _sourceFilePath, DateOnly.FromDateTime(TargetDate), _scope, token), token);
-            }
-            var template = await Task.Run(() => WeeklyReportLearner.LearnCachedAsync(
-                source.Document, TargetSheetName, _scope, _services.GetRequiredService<ITemplateAnalysisCache>(), token),
-                token);
+            var draft = await _workflow.GenerateAsync(_scope, _sourceFilePath, TargetSheetName,
+                DateOnly.FromDateTime(TargetDate), WorkLines(), AdditionalInstructions, _settings.GetProcessingMode(),
+                Activity.Synchronizing, Activity.Generating, token);
             token.ThrowIfCancellationRequested();
-            if (!template.GetAllFields().Any())
+            if (draft is null)
             {
                 Activity.Finish(GenerationState.PartiallySucceeded, UiText.Get("Message.042"));
                 return;
             }
-            Activity.Generating();
-            var facts = WorkLines()
-                .Select((content, index) => new GenerationFact { Id = $"fact-{index + 1}", Content = content })
-                .ToArray();
-            var request = new ContentGenerationRequest
-            {
-                Scope = _scope,
-                ExpectedSourceHash = source.Hash,
-                TemplateId = $"{template.DocumentType}:{TargetSheetName}",
-                Template = template,
-                TargetFieldIds = template.GetAllFields().Select(field => field.Id).ToArray(),
-                TargetDate = DateOnly.FromDateTime(TargetDate),
-                Facts = facts,
-                AdditionalInstructions = AdditionalInstructions,
-                ProcessingMode = GetProcessingMode(),
-                MaximumSensitivity = MemorySensitivity.Internal,
-                AllowExternalProcessing = GetProcessingMode() == MemoryProcessingMode.ExternalAi
-            };
-            var workflow = _services.GetRequiredService<IDocumentWorkflowService>();
-            var draft = await Task.Run(() => workflow.GenerateDraftAsync(_sourceFilePath, request, token),
-                token);
-            token.ThrowIfCancellationRequested();
-            var definitions = template.GetAllFields().ToDictionary(field => field.Id);
+
+            var definitions = draft.Template.GetAllFields().ToDictionary(field => field.Id);
             foreach (var generated in draft.Generation.Fields)
             {
                 var definition = definitions[generated.FieldId];
@@ -274,7 +220,8 @@ public sealed partial class DocumentCreationViewModel
     /// <summary>
     /// 確認済みの内容をExcelに出力する
     /// </summary>
-    private bool CanExport() => !IsBusy && _draft is not null && _completedCheckpoint is null && GeneratedFields.Count > 0;
+    private bool CanExport() => !IsBusy && _draft is not null && _completedCheckpoint is null &&
+        string.IsNullOrEmpty(OutputFilePath) && GeneratedFields.Count > 0;
 
     [RelayCommand(CanExecute = nameof(CanExport))]
     private async Task ExportAsync()
@@ -329,44 +276,11 @@ public sealed partial class DocumentCreationViewModel
 
         try
         {
-            var recovery = _services
-                .GetRequiredService<WorkflowRecoveryService>();
-
-            var checkpoint = await recovery.ResumeAsync(
-                _scope,
-                _draft.Id);
-
-            checkpoint = await recovery.SaveReviewAsync(
-                _scope,
-                _draft.Id,
-                checkpoint.Revision,
-                approvedFields);
-
-            var workflow = _services
-                .GetRequiredService<IDocumentWorkflowService>();
-
-            var result = await workflow.ExportAsync(
-                new WorkflowExportRequest
-                {
-                    Scope = _scope,
-                    Draft = _draft,
-
-                    ApprovedFields = approvedFields,
-
-                    OutputFilePath = dialog.FileName
-                });
-
-            OutputFilePath = result.OutputFilePath;
-
-            _completedCheckpoint =
-                await recovery.CompleteAsync(
-                    _scope,
-                    _draft.Id,
-                    checkpoint.Revision,
-                    result);
+            _completedCheckpoint = await _workflow.ExportAsync(_draft, approvedFields, dialog.FileName,
+                destination => OutputFilePath = destination);
             StatusMessage = UiText.Get("Message.051");
 
-            await LearnMemoryAsync();
+            await LearnMemoryAsync(_completedCheckpoint);
         }
         catch (Exception exception)
         {
@@ -384,7 +298,7 @@ public sealed partial class DocumentCreationViewModel
     /// <summary>
     /// 完了した文書から長期記憶を抽出する
     /// </summary>
-    private async Task LearnMemoryAsync()
+    private async Task LearnMemoryAsync(WorkflowCheckpoint checkpoint)
     {
         try
         {
@@ -397,41 +311,16 @@ public sealed partial class DocumentCreationViewModel
                     StringSplitOptions.RemoveEmptyEntries |
                     StringSplitOptions.TrimEntries);
 
-            var history = _services.GetRequiredService<WeeklyHistoryMemoryService>();
-            await Task.Run(() => history.LearnExportAsync(_completedCheckpoint!, instructions, _services.GetRequiredService<ISpreadsheetReader>()));
+            await _workflow.LearnExportAsync(checkpoint, instructions);
             StatusMessage =
                 UiText.Get("Message.053");
         }
         catch (Exception exception)
         {
-            System.Diagnostics.Trace.TraceError("Memory persistence failed ({0}). {1}",
-                exception.GetType().Name, exception.StackTrace);
+            MemoryDiagnostics.RecordExportFailure(exception, _settings.UseChatGpt);
             StatusMessage = UiText.Format("Memory.SaveFailed",
                 UiError.Message(exception, "Memory.SaveFailedDetails", chatGpt: _settings.UseChatGpt));
         }
         await RefreshMemorySaveAsync();
     }
-
-    private async Task<string> ReadSourceHashAsync(CancellationToken cancellationToken)
-    {
-        await using var stream = new FileStream(_sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
-    }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

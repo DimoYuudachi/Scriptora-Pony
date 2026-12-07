@@ -102,12 +102,20 @@ internal static class ServiceRegistration
         services.AddSingleton<MemoryReviewService>();
 
         // AI関連のサービス
-        services.AddTransient<IMemoryExtractor, AiMemoryExtractor>();
+        services.AddTransient<IMemoryExtractor>(provider =>
+        {
+            var mode = provider.GetRequiredService<AiSettings>().GetProcessingMode();
+            return new AiMemoryExtractor(provider.GetRequiredService<IAiProvider>(),
+                provider.GetRequiredService<MemoryCandidateValidator>(), mode,
+                allowExternalProcessing: mode == MemoryProcessingMode.ExternalAi);
+        });
 
         services.AddTransient<WorkflowMemoryService>();
         services.AddTransient<SourceMemoryLearningService>();
-        services.AddTransient<WeeklyHistoryMemoryService>();
+        services.AddTransient(provider => new WeeklyHistoryMemoryService(
+            provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<SourceMemoryLearningService>(), reportBatchSize: 3));
 
+        services.AddTransient<WeeklyDocumentWorkflow>();
         services.AddTransient<IDocumentWorkflowService,
             DocumentWorkflowService>();
 
@@ -152,11 +160,7 @@ internal static class ServiceRegistration
             var settings =
                 provider.GetRequiredService<AiSettings>();
 
-            var processingMode =
-                settings.UseChatGpt ||
-                !settings.GetOptions().Endpoint.IsLoopback
-                    ? MemoryProcessingMode.ExternalAi
-                    : MemoryProcessingMode.Local;
+            var processingMode = settings.GetProcessingMode();
 
             return new AiContentGenerator(
                 provider.GetRequiredService<IAiProvider>(),

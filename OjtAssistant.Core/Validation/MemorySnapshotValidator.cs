@@ -30,7 +30,8 @@ public sealed class MemorySnapshotValidator
         }
 
         if (snapshot.Entries is null ||
-            snapshot.Checkpoints is null || snapshot.Analyses is null || snapshot.DocumentAliases is null || snapshot.SourceObservations is null)
+            snapshot.Checkpoints is null || snapshot.Analyses is null || snapshot.DocumentAliases is null ||
+            snapshot.SourceObservations is null || snapshot.AnalyzedSourceObservations is null)
         {
             throw new MemoryValidationException(
                 "メモリの構造が正しくありません。");
@@ -53,7 +54,8 @@ public sealed class MemorySnapshotValidator
         if (snapshot.DocumentAliases.Any(pair => pair.Key is not { Length: 64 } || pair.Value is not { Length: 64 } ||
             !pair.Key.All(Uri.IsHexDigit) || !pair.Value.All(Uri.IsHexDigit)))
             throw new MemoryValidationException("文書の関連情報が正しくありません。");
-        if (snapshot.SourceObservations.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Value is not { Length: 64 } || !pair.Value.All(Uri.IsHexDigit)))
+        if (snapshot.SourceObservations.Concat(snapshot.AnalyzedSourceObservations)
+            .Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Value is not { Length: 64 } || !pair.Value.All(Uri.IsHexDigit)))
             throw new MemoryValidationException("文書の変更履歴が正しくありません。");
 
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);

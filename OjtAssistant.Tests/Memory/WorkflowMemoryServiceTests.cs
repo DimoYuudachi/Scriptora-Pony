@@ -50,10 +50,8 @@ public sealed class WorkflowMemoryServiceTests : IDisposable
         var store = CreateStore();
         var validator = new MemoryCandidateValidator();
 
-        return new WorkflowMemoryService(
-            store,
-            new AiMemoryExtractor(provider, validator),
-            new MemoryUpdateService(store, validator));
+        return new WorkflowMemoryService(new SourceMemoryLearningService(
+            store, new AiMemoryExtractor(provider, validator), validator));
     }
 
     private static WorkflowCheckpoint CreateCheckpoint()

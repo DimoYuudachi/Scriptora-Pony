@@ -1,0 +1,331 @@
+[
+  {
+    "file": "ojt.xlsx",
+    "target": "OJT_261207",
+    "history": "OJT_261130",
+    "regions": [
+      {
+        "range": "D2",
+        "semanticName": "開発・検証／習得度",
+        "dataType": "Percentage",
+        "writable": true,
+        "historyRange": "D2"
+      },
+      {
+        "range": "E2",
+        "semanticName": "開発・検証／やれるようになったこと",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "E2"
+      },
+      {
+        "range": "F2",
+        "semanticName": "開発・検証／課題",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "F2"
+      },
+      {
+        "range": "A1",
+        "semanticName": "区分",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "B1",
+        "semanticName": "項目",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "C1",
+        "semanticName": "目標",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "D1",
+        "semanticName": "習得度",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "E1",
+        "semanticName": "やれるようになったこと",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "F1",
+        "semanticName": "課題",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A2",
+        "semanticName": "開発",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "B2",
+        "semanticName": "検証",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "C2",
+        "semanticName": "結果を記録する",
+        "dataType": "Text",
+        "writable": false
+      }
+    ]
+  },
+  {
+    "file": "daily.xlsx",
+    "target": "本日",
+    "history": "前日",
+    "regions": [
+      {
+        "range": "A3",
+        "semanticName": "作業1",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "A3"
+      },
+      {
+        "range": "B3",
+        "semanticName": "時間1",
+        "dataType": "Number",
+        "writable": true,
+        "historyRange": "B3"
+      },
+      {
+        "range": "C3",
+        "semanticName": "状態1",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "C3"
+      },
+      {
+        "range": "A4",
+        "semanticName": "作業2",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "A4"
+      },
+      {
+        "range": "B4",
+        "semanticName": "時間2",
+        "dataType": "Number",
+        "writable": true,
+        "historyRange": "B4"
+      },
+      {
+        "range": "C4",
+        "semanticName": "状態2",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "C4"
+      },
+      {
+        "range": "A1",
+        "semanticName": "業務日報",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A2",
+        "semanticName": "作業",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "B2",
+        "semanticName": "時間",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "C2",
+        "semanticName": "状態",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "B5",
+        "semanticName": "合計",
+        "dataType": "Formula",
+        "writable": false
+      },
+      {
+        "range": "A5",
+        "semanticName": "合計",
+        "dataType": "Text",
+        "writable": false
+      }
+    ]
+  },
+  {
+    "file": "goals.xlsx",
+    "target": "当期",
+    "history": "前期",
+    "regions": [
+      {
+        "range": "B2:C2",
+        "semanticName": "目標",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B2:C2"
+      },
+      {
+        "range": "B3:C3",
+        "semanticName": "達成基準",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B3:C3"
+      },
+      {
+        "range": "B4:C5",
+        "semanticName": "振り返り",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B4:C5"
+      },
+      {
+        "range": "A1",
+        "semanticName": "目標管理表",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A2",
+        "semanticName": "目標",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A3",
+        "semanticName": "達成基準",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A4",
+        "semanticName": "振り返り",
+        "dataType": "Text",
+        "writable": false
+      }
+    ]
+  },
+  {
+    "file": "test.xlsx",
+    "target": "今回",
+    "history": "前回",
+    "regions": [
+      {
+        "range": "B3",
+        "semanticName": "TC-01結果",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B3"
+      },
+      {
+        "range": "B5",
+        "semanticName": "TC-02結果",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B5"
+      },
+      {
+        "range": "C5",
+        "semanticName": "TC-02所見",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "C5"
+      },
+      {
+        "range": "A1",
+        "semanticName": "試験結果",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A3",
+        "semanticName": "TC-01",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A5",
+        "semanticName": "TC-02",
+        "dataType": "Text",
+        "writable": false
+      }
+    ]
+  },
+  {
+    "file": "expense.xlsx",
+    "target": "申請",
+    "history": "前回申請",
+    "regions": [
+      {
+        "range": "B2",
+        "semanticName": "用途",
+        "dataType": "Text",
+        "writable": true,
+        "historyRange": "B2"
+      },
+      {
+        "range": "B3",
+        "semanticName": "数量",
+        "dataType": "Number",
+        "writable": true,
+        "historyRange": "B3"
+      },
+      {
+        "range": "B4",
+        "semanticName": "単価",
+        "dataType": "Number",
+        "writable": true,
+        "historyRange": "B4"
+      },
+      {
+        "range": "A1",
+        "semanticName": "費用申請書",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A2",
+        "semanticName": "用途",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A3",
+        "semanticName": "数量",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A4",
+        "semanticName": "単価",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "A5",
+        "semanticName": "合計",
+        "dataType": "Text",
+        "writable": false
+      },
+      {
+        "range": "B5",
+        "semanticName": "合計",
+        "dataType": "Formula",
+        "writable": false
+      }
+    ]
+  }
+]

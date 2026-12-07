@@ -5,6 +5,8 @@ using OjtAssistant.Core.Models.Workflow;
 using OjtAssistant.Core.Models.Writing;
 using OjtAssistant.Infrastructure.Excel;
 using OjtAssistant.Infrastructure.Storage;
+using OjtAssistant.Infrastructure.Storage.Memory;
+using OjtAssistant.Infrastructure.Storage.Templates;
 using Xunit;
 
 namespace OjtAssistant.Tests.Workflow;
@@ -294,6 +296,52 @@ public sealed class WorkflowRecoveryTests
                 draft.Id,
                 1,
                 fields));
+    }
+
+    [Fact]
+    public async Task WeeklyWorkflowPublishesWorkbookAndCompletesCheckpoint()
+    {
+        var draft = await GenerateAsync();
+        var request = WorkflowTestFactory.CreateExportRequest(draft, _outputPath);
+        var weekly = new WeeklyDocumentWorkflow(_workflow, new ClosedXmlSpreadsheetReader(),
+            new JsonTemplateAnalysisCache(new MemoryStorageOptions { RootDirectory = _storageDirectory }),
+            _recovery, _store);
+        string? publishedPath = null;
+
+        var checkpoint = await weekly.ExportAsync(draft, request.ApprovedFields, _outputPath, path =>
+        {
+            Assert.True(File.Exists(path));
+            publishedPath = path;
+        });
+
+        Assert.Equal(_outputPath, publishedPath);
+        Assert.True(checkpoint.IsCompleted);
+        Assert.True((await _store.LoadAsync(draft.Scope, draft.Id))!.IsCompleted);
+        Assert.Empty(Directory.EnumerateFiles(_directory, ".scriptora-*.xlsx"));
+    }
+
+    [Fact]
+    public async Task PublishedExportRecoversAfterRestartWithoutRepeatingTheWrite()
+    {
+        var draft = await GenerateAsync();
+        var reviewed = await SaveReviewAsync(draft);
+        var stagedPath = Path.Combine(_directory, "staged.xlsx");
+        var result = await _workflow.ExportAsync(WorkflowTestFactory.CreateExportRequest(draft, stagedPath));
+        await _recovery.PrepareExportAsync(reviewed, _outputPath, result);
+
+        var restartedStore = new JsonWorkflowCheckpointStore(_storageDirectory);
+        var restartedRecovery = new WorkflowRecoveryService(restartedStore);
+        var pending = Assert.Single(await restartedStore.ListAsync(draft.Scope));
+        Assert.Null(await restartedRecovery.RecoverPublishedExportAsync(pending));
+        await File.WriteAllTextAsync(_outputPath, "unrelated");
+        Assert.Null(await restartedRecovery.RecoverPublishedExportAsync(pending));
+        File.Move(stagedPath, _outputPath, overwrite: true);
+
+        var recovered = await restartedRecovery.RecoverPublishedExportAsync(pending);
+        Assert.NotNull(recovered);
+        Assert.True(recovered.IsCompleted);
+        Assert.Equal(_outputPath, recovered.OutputFilePath);
+        Assert.Equal(recovered.Revision, (await restartedRecovery.RecoverPublishedExportAsync(pending))!.Revision);
     }
 
     [Fact]

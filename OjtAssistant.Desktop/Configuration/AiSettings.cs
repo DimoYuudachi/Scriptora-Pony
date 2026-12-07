@@ -1,3 +1,4 @@
+using OjtAssistant.Core.Models.Memory;
 using System;
 using System.IO;
 using System.Security.Cryptography;
@@ -27,6 +28,7 @@ public sealed class AiSettings
     private static readonly string DefaultProfilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OjtAssistant", "connection.bin");
 
     private readonly string ProfilePath;
+    private readonly string profileDirectory;
 
     private readonly object modelLock = new object();
 
@@ -36,6 +38,9 @@ public sealed class AiSettings
 
     private string? apiResponseModel;
 
+    internal MemoryProcessingMode GetProcessingMode() => UseChatGpt || !GetOptions().Endpoint.IsLoopback
+        ? MemoryProcessingMode.ExternalAi : MemoryProcessingMode.Local;
+
     public string MemoryUserId
     {
         get
@@ -44,7 +49,8 @@ public sealed class AiSettings
             {
                 return _memoryUserId;
             }
-            string identity = ((UseChatGpt && (object)_chatGptTokens != null) ? ("chatgpt:" + _chatGptTokens.Subject) : ("local:" + Environment.UserName));
+            var identity = UseChatGpt && _chatGptTokens is { } tokens
+                ? "chatgpt:" + tokens.Subject : "local:" + Environment.UserName;
             _memoryUserId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
             Save();
             return _memoryUserId;
@@ -76,7 +82,10 @@ public sealed class AiSettings
 
     public bool IsConfigured => (ConnectionMethod == AiConnectionMethod.ChatGpt) ? IsChatGptSignedIn : (ConnectionMethod == AiConnectionMethod.ApiKey && HasApiSettings);
 
-    public bool IsChatGptSignedIn => (object)_chatGptTokens != null && _chatGptTokens.CanUseChatGptPlan && (!_chatGptTokens.IsExpired || !string.IsNullOrWhiteSpace(_chatGptTokens.RefreshToken));
+    public bool IsChatGptSignedIn => HasUsableTokens(_chatGptTokens);
+
+    private static bool HasUsableTokens(ChatGptTokens? tokens) =>
+        tokens is { CanUseChatGptPlan: true } && (!tokens.IsExpired || !string.IsNullOrWhiteSpace(tokens.RefreshToken));
 
     internal ChatGptTokens? StoredChatGptTokens => _chatGptTokens;
 
@@ -89,7 +98,9 @@ public sealed class AiSettings
 
     internal AiSettings(string profilePath)
     {
-        ProfilePath = profilePath;
+        ProfilePath = Path.GetFullPath(profilePath);
+        profileDirectory = Path.GetDirectoryName(ProfilePath)
+            ?? throw new ArgumentException("接続設定の保存先が正しくありません。", nameof(profilePath));
         try
         {
             ReloadSession();
@@ -106,41 +117,39 @@ public sealed class AiSettings
         {
             return;
         }
-        byte[] data = ProtectedData.Unprotect(File.ReadAllBytes(ProfilePath), null, DataProtectionScope.CurrentUser);
-        Profile profile = JsonSerializer.Deserialize<Profile>(data) ?? throw new InvalidDataException("接続設定を読み込めません。");
+        var data = ProtectedData.Unprotect(File.ReadAllBytes(ProfilePath), null, DataProtectionScope.CurrentUser);
+        Profile profile;
+        try
+        {
+            profile = JsonSerializer.Deserialize<Profile>(data) ?? throw new InvalidDataException("接続設定を読み込めません。");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+        }
+
         _options = profile.Options;
         _memoryUserId = profile.MemoryUserId ?? _memoryUserId;
-        ChatGptRegistration = profile.Registration ?? ((!string.IsNullOrWhiteSpace(profile.ClientId) && !string.IsNullOrWhiteSpace(profile.Subject)) ? new ChatGptRegistration(profile.ClientId, profile.Subject, profile.Tokens?.Email) : null);
-        ChatGptTokens tokens = profile.Tokens;
-        object chatGptTokens;
-        if ((object)tokens != null)
-        {
-            DateTimeOffset? expiry = profile.Expiry;
-            if (expiry.HasValue)
+        ChatGptRegistration = profile.Registration ??
+            (!string.IsNullOrWhiteSpace(profile.ClientId) && !string.IsNullOrWhiteSpace(profile.Subject)
+                ? new ChatGptRegistration(profile.ClientId, profile.Subject, profile.Tokens?.Email) : null);
+        _chatGptTokens = profile.Tokens is { } tokens && profile.Expiry is { } expiry
+            ? tokens with
             {
-                DateTimeOffset expiry2 = expiry.GetValueOrDefault();
-                chatGptTokens = tokens with
-                {
-                    Subject = (profile.Subject ?? ""),
-                    ClientId = (profile.ClientId ?? ""),
-                    Email = ChatGptRegistration?.Email,
-                    ExpiresAt = expiry2
-                };
-                goto IL_0138;
+                Subject = profile.Subject ?? "",
+                ClientId = profile.ClientId ?? "",
+                Email = ChatGptRegistration?.Email,
+                ExpiresAt = expiry
             }
-        }
-        chatGptTokens = null;
-        goto IL_0138;
-        IL_0138:
-        _chatGptTokens = (ChatGptTokens?)chatGptTokens;
+            : null;
         _chatGptModel = profile.Model;
-        ConnectionMethod = (AiConnectionMethod)(((int?)profile.ActiveMethod) ?? (((object)_chatGptTokens != null) ? 1 : ((_options != null) ? 2 : 0)));
+        ConnectionMethod = profile.ActiveMethod ?? (_chatGptTokens is not null
+            ? AiConnectionMethod.ChatGpt : _options is not null ? AiConnectionMethod.ApiKey : AiConnectionMethod.None);
     }
 
     internal async Task<FileStream> AcquireSessionLockAsync(CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(ProfilePath));
-        int num = default;
+        Directory.CreateDirectory(profileDirectory);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -148,12 +157,7 @@ public sealed class AiSettings
             {
                 return new FileStream(ProfilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            catch (IOException ex) when (((Func<bool>)delegate
-            {
-                // Could not convert BlockContainer to single expression
-                num = ex.HResult & 0xFFFF;
-                return num == 32 || num == 33;
-            }).Invoke())
+            catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
             {
                 await Task.Delay(100, cancellationToken);
             }
@@ -163,8 +167,17 @@ public sealed class AiSettings
     private void Save()
     {
         Profile profile = new Profile(_options, _chatGptTokens, _chatGptModel, _chatGptTokens?.Subject, _chatGptTokens?.ClientId, _chatGptTokens?.ExpiresAt, ConnectionMethod, ChatGptRegistration, _memoryUserId);
-        byte[] encrypted = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(profile), null, DataProtectionScope.CurrentUser);
-        Directory.CreateDirectory(Path.GetDirectoryName(ProfilePath));
+        var data = JsonSerializer.SerializeToUtf8Bytes(profile);
+        byte[] encrypted;
+        try
+        {
+            encrypted = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+        }
+        Directory.CreateDirectory(profileDirectory);
         string temp = ProfilePath + Guid.NewGuid().ToString("N");
         try
         {
@@ -173,7 +186,12 @@ public sealed class AiSettings
         }
         finally
         {
-            File.Delete(temp);
+            try { File.Delete(temp); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Connection profile temporary file cleanup failed ({0}).",
+                    exception.GetType().Name);
+            }
         }
     }
 
@@ -261,11 +279,10 @@ public sealed class AiSettings
 
     public ChatGptTokens GetChatGptTokens()
     {
-        if (!IsChatGptSignedIn)
-        {
+        var tokens = _chatGptTokens;
+        if (tokens is null || !HasUsableTokens(tokens))
             throw new UnauthorizedAccessException("ChatGPTに再ログインしてください。");
-        }
-        return _chatGptTokens;
+        return tokens;
     }
 
     public string GetChatGptModel()

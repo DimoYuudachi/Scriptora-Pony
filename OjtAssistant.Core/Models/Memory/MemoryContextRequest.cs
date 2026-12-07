@@ -11,6 +11,7 @@ public sealed record MemoryContextRequest
 
     public string? TaskId { get; init; }
     public string? DocumentId { get; init; }
+    public Guid? TemplateRegistrationId { get; init; }
     public DateOnly? BeforeDate { get; init; }
 
     public IReadOnlyList<string> Keywords { get; init; }

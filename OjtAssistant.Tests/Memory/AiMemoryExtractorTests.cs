@@ -72,6 +72,41 @@ public sealed class AiMemoryExtractorTests
     }
 
     [Fact]
+    public async Task ExtractAsync_ExternalProcessingWithoutPermissionDoesNotCallProvider()
+    {
+        var provider = new JsonFailureProvider();
+        var extractor = new AiMemoryExtractor(provider, new MemoryCandidateValidator(), MemoryProcessingMode.ExternalAi);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => extractor.ExtractAsync(CreateRequest()));
+
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_ExternalPayloadFiltersExistingMemories()
+    {
+        var provider = new StubAiProvider("""{"candidates":[]}""");
+        var extractor = new AiMemoryExtractor(provider, new MemoryCandidateValidator(),
+            MemoryProcessingMode.ExternalAi, allowExternalProcessing: true);
+        var request = CreateRequest();
+        var allowed = new MemoryEntry
+        {
+            Scope = request.Scope, Title = "approved", Content = "allowed",
+            Sensitivity = MemorySensitivity.Internal, Status = MemoryStatus.Confirmed
+        };
+
+        await extractor.ExtractAsync(request with
+        {
+            ExistingMemories = [allowed,
+                allowed with { Content = "private", Sensitivity = MemorySensitivity.Confidential },
+                allowed with { Content = "inferred", Status = MemoryStatus.PendingReview }]
+        });
+
+        using var payload = JsonDocument.Parse(provider.LastRequest!.Messages[1].Content);
+        Assert.Equal("allowed", Assert.Single(payload.RootElement.GetProperty("existingMemories").EnumerateArray()).GetString());
+    }
+
+    [Fact]
     public async Task ExtractAsync_RetriesProviderJsonFailure()
     {
         var provider = new JsonFailureProvider();

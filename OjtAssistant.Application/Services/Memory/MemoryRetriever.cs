@@ -52,7 +52,7 @@ public sealed class MemoryRetriever : IMemoryRetriever
             request.Scope,
             cancellationToken);
 
-        if (request.IncludeSharedMemory &&
+        if (MemoryAccessPolicy.IncludesSharedMemory(request) &&
             request.Scope.WorkspaceId !=
                 MemoryAccessPolicy.SharedWorkspaceId)
         {

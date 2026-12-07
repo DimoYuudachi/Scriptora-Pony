@@ -24,6 +24,12 @@
 
 ## 本地验证
 
+如需提供源码 ZIP，从已审查的提交打包，避免将工作目录中的本地数据、Git 元数据和缓存带入压缩包。
+
+```powershell
+git archive --format=zip --output=artifacts/source.zip HEAD
+```
+
 从私有仓库根目录使用 PowerShell 7：
 
 ```powershell

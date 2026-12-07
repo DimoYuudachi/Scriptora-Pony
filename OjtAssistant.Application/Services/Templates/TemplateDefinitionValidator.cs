@@ -1,4 +1,5 @@
-﻿using OjtAssistant.Core.Models.Documents;
+using OjtAssistant.Core.Validation;
+using OjtAssistant.Core.Models.Documents;
 using OjtAssistant.Core.Models.Templates;
 
 namespace OjtAssistant.Application.Services.Templates;
@@ -148,7 +149,7 @@ internal sealed class TemplateDefinitionValidator
         ValidateConstraints(field);
 
         if (ranges.Any(
-                range => Overlaps(range, field.Range)))
+                field.Range.Overlaps))
         {
             throw new TemplateAnalysisException(
                 "入力範囲が重複しています。");
@@ -160,7 +161,7 @@ internal sealed class TemplateDefinitionValidator
     /// <summary>
     /// 入力範囲を検証する
     /// </summary>
-    private static void ValidateRange(
+    internal static void ValidateRange(
         CellRange range,
         DocumentSheet sheet)
     {
@@ -173,7 +174,7 @@ internal sealed class TemplateDefinitionValidator
         }
 
         var overlappingMerges = sheet.MergedRanges
-            .Where(merged => Overlaps(merged, range))
+            .Where(range.Overlaps)
             .ToArray();
 
         if (overlappingMerges.Length > 0)
@@ -213,63 +214,10 @@ internal sealed class TemplateDefinitionValidator
     /// <summary>
     /// 入力条件を検証する
     /// </summary>
-    private static void ValidateConstraints(
-        TemplateField field)
+    private static void ValidateConstraints(TemplateField field)
     {
-        if (field.MinValue is double min &&
-            !double.IsFinite(min))
-        {
-            throw new TemplateAnalysisException(
-                "最小値が正しくありません。");
-        }
-
-        if (field.MaxValue is double max &&
-            !double.IsFinite(max))
-        {
-            throw new TemplateAnalysisException(
-                "最大値が正しくありません。");
-        }
-
-        if (field.MinValue.HasValue &&
-            field.MaxValue.HasValue &&
-            field.MinValue.Value > field.MaxValue.Value)
-        {
-            throw new TemplateAnalysisException(
-                "最小値と最大値の指定が正しくありません。");
-        }
-
-        bool isNumeric =
-            field.DataType is
-                FieldDataType.Number or
-                FieldDataType.Percentage;
-
-        if (!isNumeric &&
-            (field.MinValue.HasValue ||
-             field.MaxValue.HasValue))
-        {
-            throw new TemplateAnalysisException(
-                "数値型以外に数値制限が設定されています。");
-        }
-
-        if (field.MaxLength.HasValue &&
-            (field.MaxLength.Value <= 0 ||
-             field.DataType != FieldDataType.Text))
-        {
-            throw new TemplateAnalysisException(
-                "文字数制限の指定が正しくありません。");
-        }
+        if (TemplateFieldConstraints.GetError(field) is { } error)
+            throw new TemplateAnalysisException(error);
     }
 
-    /// <summary>
-    /// セル範囲の重複を判定する
-    /// </summary>
-    private static bool Overlaps(
-        CellRange first,
-        CellRange second)
-    {
-        return first.Start.Row <= second.End.Row &&
-               first.End.Row >= second.Start.Row &&
-               first.Start.Column <= second.End.Column &&
-               first.End.Column >= second.Start.Column;
-    }
 }

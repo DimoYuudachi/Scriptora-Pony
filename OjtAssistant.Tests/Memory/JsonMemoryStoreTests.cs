@@ -66,6 +66,21 @@ public sealed class JsonMemoryStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_PrunesOldVersionsAndRetainsFallback()
+    {
+        var store = CreateStore();
+        var snapshot = CreateSnapshot();
+        for (var index = 0; index < 22; index++)
+            snapshot = await store.SaveAsync(snapshot, snapshot.Version, "更新");
+
+        var versions = await store.GetVersionsAsync(_scope);
+        Assert.Equal(20, versions.Count);
+        Assert.Null(await store.LoadVersionAsync(_scope, 2));
+        Assert.NotNull(await store.LoadVersionAsync(_scope, 21));
+        Assert.Equal(22, (await store.LoadAsync(_scope))!.Version);
+    }
+
+    [Fact]
     public async Task SaveAsync_CreatesFirstVersion()
     {
         var store = CreateStore();
@@ -384,9 +399,9 @@ public sealed class JsonMemoryStoreTests : IDisposable
             TrySaveAsync(firstStore, snapshot),
             TrySaveAsync(secondStore, snapshot));
 
-        Assert.Single(results.Where(x => x));
+        Assert.Single(results, saved => saved);
 
-        Assert.Single(results.Where(x => !x));
+        Assert.Single(results, saved => !saved);
 
         var versions =
             await firstStore.GetVersionsAsync(_scope);

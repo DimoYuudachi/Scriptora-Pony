@@ -136,14 +136,17 @@ public sealed class AiContentGenerator
         var missingScores = scores.Except(firstPassIds).ToArray();
         if (weekly && (!allowedEvidenceIds.SetEquals(covered) || omittedRoutine.Length > 0 || missingScores.Length > 0))
         {
-            var missing = allowedEvidenceIds.Except(covered);
+            var missing = allowedEvidenceIds.Except(covered).ToArray();
+            var revisionFields = missing.Length == 0 ? omittedRoutine.Concat(missingScores).ToArray() : request.TargetFieldIds;
             var revision = request with
             {
+                TargetFieldIds = revisionFields,
                 AdditionalInstructions = request.AdditionalInstructions + Environment.NewLine +
                     $"前回の本文で扱っていない事実ID：{string.Join(", ", missing)}。通常記入される未作成欄：{string.Join(", ", omittedRoutine)}。未記入の習得度：{string.Join(", ", missingScores)}。今週の事実に照らして各項目を再評価する。定型草案が自然な欄を補い、無理な記載は省略する。全事実を再確認し、適切な既存欄に具体的な作業を含む完全な下書きを返す。事実同士の因果関係は推測しない。"
             };
             try
             {
+                AiMetrics.Retries.Add(1);
                 var revised = await GeneratePass(_promptBuilder.BuildUserPrompt(revision));
                 inputTokens += revised.Response.InputTokens;
                 outputTokens += revised.Response.OutputTokens;

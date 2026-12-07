@@ -44,6 +44,8 @@ public sealed record TaskCheckpoint
     } = Array.Empty<Guid>();
 
     public string? TemplateId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TemplateRegistrationId { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }
         = DateTimeOffset.UtcNow;
