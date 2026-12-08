@@ -33,6 +33,7 @@ internal sealed class TemplateDefinitionValidator
             StringComparer.OrdinalIgnoreCase);
 
         var ranges = new List<CellRange>();
+        Dictionary<string, DocumentSheet>? evidenceSheets = null;
 
         foreach (var section in definition.Sections)
         {
@@ -64,6 +65,16 @@ internal sealed class TemplateDefinitionValidator
                     fieldIds,
                     ranges);
 
+                if (field.Evidence is { Count: > 0 } evidence)
+                {
+                    evidenceSheets ??= request.Document.Sheets
+                        .Where(sheet => !sheet.IsHidden && (sheet.Name == request.TargetSheetName ||
+                            request.ReferenceSheetNames.Contains(sheet.Name, StringComparer.Ordinal)))
+                        .ToDictionary(sheet => sheet.Name, StringComparer.Ordinal);
+                    foreach (var reference in evidence)
+                        ValidateEvidence(reference, request, evidenceSheets);
+                }
+
                 if (fieldIds.Count > _options.MaxFields)
                 {
                     throw new TemplateAnalysisException(
@@ -71,6 +82,20 @@ internal sealed class TemplateDefinitionValidator
                 }
             }
         }
+    }
+
+    private static void ValidateEvidence(TemplateEvidenceReference reference, TemplateAnalysisRequest request,
+        IReadOnlyDictionary<string, DocumentSheet> sheets)
+    {
+        if (reference is null || string.IsNullOrWhiteSpace(reference.SheetName) ||
+            !sheets.TryGetValue(reference.SheetName, out var sheet) ||
+            reference.Kind != (sheet.Name == request.TargetSheetName
+                ? TemplateEvidenceKind.TargetLayout : TemplateEvidenceKind.HistoricalLayout) ||
+            reference.Range is not { } range || sheet.UsedRange is not { } used ||
+            !used.Contains(range.Start) || !used.Contains(range.End) ||
+            (!sheet.MergedRanges.Contains(range) && (range.Start != range.End ||
+                !sheet.Cells.Any(cell => cell.Position == range.Start))))
+            throw new TemplateAnalysisException("フィールドの構造根拠が正しくありません。");
     }
 
     /// <summary>

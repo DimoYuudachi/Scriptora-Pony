@@ -14,4 +14,5 @@ public sealed record CellWriteOperation
     public required CellPosition Position { get; init; }
 
     public required string Value { get; init; }
+    public OjtAssistant.Core.Models.Templates.FieldDataType? DataType { get; init; }
 }

@@ -76,9 +76,8 @@ public sealed class DocumentWorkflowService
         if (request.ExpectedSourceHash is not null && !string.Equals(request.ExpectedSourceHash, originalHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("元のファイルが変更されています。ファイルを選び直してください。");
 
-        request = await AttachMemoryAsync(
-    request, sourcePath,
-    cancellationToken);
+        if (request.TemplateContext is null)
+            request = await AttachMemoryAsync(request, sourcePath, cancellationToken);
 
         var generation = await _generator.GenerateAsync(
             request,
@@ -115,6 +114,7 @@ public sealed class DocumentWorkflowService
             SourceFilePath = sourcePath,
 
             SourceFileHash = originalHash,
+            TemplateContext = request.TemplateContext,
             UsedMemoryDates = GenerationPromptBuilder.GetPromptMemoryEntries(request)
                 .Select(entry => DateOnly.FromDateTime(entry.UpdatedAt.LocalDateTime)).Distinct().OrderDescending().ToArray(),
             MemoryInstructions = request.AdditionalInstructions.Split(["\r\n", "\n"], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
@@ -144,6 +144,12 @@ public sealed class DocumentWorkflowService
         ValidateExportRequest(request);
 
         var draft = request.Draft;
+        if (draft.TemplateContext is not null)
+        {
+            if (request.AllowOverwriteExistingCells)
+                throw new InvalidDataException("Approved template exports cannot overwrite source values.");
+            TemplateDraftReview.Validate(draft, request.ApprovedFields, publishing: true);
+        }
 
         // 下書き生成時のファイル状態を確認する
         var currentHash = await CalculateHashAsync(
@@ -174,6 +180,7 @@ public sealed class DocumentWorkflowService
             OutputFilePath = request.OutputFilePath,
 
             ApprovedFields = request.ApprovedFields,
+            TemplateTypedValues = draft.TemplateContext is not null,
 
             AllowOverwriteExistingCells =
                 request.AllowOverwriteExistingCells

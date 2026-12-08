@@ -9,7 +9,7 @@ namespace OjtAssistant.Infrastructure.Storage.Memory;
 /// JSON形式のメモリストレージ
 /// </summary>
 public sealed class JsonMemoryStore
-    : IMemoryStore, IMemoryVersionStore, IMemoryAnalysisLock
+    : IMemoryStore, IMemoryVersionStore, IMemoryAnalysisLock, IMemoryAuthorizationStore
 {
     private const int RetainedVersions = 20;
     private readonly MemoryPathResolver _paths;
@@ -58,6 +58,23 @@ public sealed class JsonMemoryStore
         return null;
     }
 
+    public async Task<MemorySnapshot?> LoadCurrentAsync(MemoryScope scope, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long latest = GetLatestVersion(scope);
+        if (latest == 0)
+            return null;
+        try
+        {
+            return await LoadVersionAsync(scope, latest, cancellationToken)
+                ?? throw new InvalidDataException("The current authorization snapshot is missing.");
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or MemoryValidationException)
+        {
+            throw new InvalidDataException("The current authorization snapshot cannot be verified.", exception);
+        }
+    }
+
     /// <summary>
     /// 新しいバージョンとして保存する
     /// </summary>
@@ -97,9 +114,10 @@ public sealed class JsonMemoryStore
         EnsureExpectedVersion(
             expectedVersion, actualVersion);
 
+        var latestVersion = GetLatestVersion(snapshot.Scope);
         return await CommitAsync(
-            snapshot,
-            GetLatestVersion(snapshot.Scope),
+            actualVersion == latestVersion ? snapshot : ClearTemplateGrants(snapshot),
+            latestVersion,
             changeSummary,
             actualVersion,
             restoredFromVersion: null,
@@ -193,12 +211,26 @@ public sealed class JsonMemoryStore
                 "復元対象のバージョンが存在しません。");
 
         return await CommitAsync(
-            source,
+            ClearTemplateGrants(source),
             GetLatestVersion(scope),
             $"バージョン{sourceVersion}から復元",
             actualVersion,
             sourceVersion,
             cancellationToken);
+    }
+
+    private static MemorySnapshot ClearTemplateGrants(MemorySnapshot snapshot)
+    {
+        if (!snapshot.Entries.Any(entry => entry.TemplateMemory?.Grant is not null))
+            return snapshot;
+
+        var now = DateTimeOffset.UtcNow;
+        return snapshot with
+        {
+            Entries = snapshot.Entries.Select(entry => entry.TemplateMemory is { Grant: not null } info
+                ? entry with { TemplateMemory = info with { Grant = null }, Revision = checked(entry.Revision + 1), UpdatedAt = now }
+                : entry).ToArray()
+        };
     }
 
     /// <summary>
@@ -219,7 +251,11 @@ public sealed class JsonMemoryStore
 
         var nextSnapshot = snapshot with
         {
-            SchemaVersion = MemorySnapshot.CurrentSchemaVersion,
+            SchemaVersion = snapshot.Entries.Any(entry => entry.TemplateMemory is not null) ||
+                snapshot.Analyses.Any(analysis => analysis.TemplateSource is not null || analysis.Migration is not null) ||
+                snapshot.SourceObservations.Keys.Any(key => key.StartsWith("template-memory:", StringComparison.Ordinal)) ||
+                snapshot.AnalyzedSourceObservations.Keys.Any(key => key.StartsWith("template-memory:", StringComparison.Ordinal))
+                    ? MemorySnapshot.CurrentSchemaVersion : MemorySnapshot.LegacySchemaVersion,
             Version = nextVersion,
             UpdatedAt = now
         };

@@ -20,6 +20,22 @@ internal sealed class SpreadsheetContextBuilder
     public string Build(
         TemplateAnalysisRequest request)
     {
+        var (targetSheet, referenceSheets) = SelectSheets(request);
+        var context = new
+        {
+            targetSheet = BuildSheet(targetSheet),
+            referenceSheets = referenceSheets.Select(sheet => BuildSheet(sheet, request.StructureOnlyReferences)).ToArray()
+        };
+
+        string json = JsonSerializer.Serialize(context);
+        if (json.Length > _options.MaxContextCharacters)
+            throw new TemplateAnalysisException("AI分析用データが上限を超えています。");
+
+        return json;
+    }
+
+    internal (DocumentSheet Target, DocumentSheet[] History) SelectSheets(TemplateAnalysisRequest request)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Document);
 
@@ -55,24 +71,7 @@ internal sealed class SpreadsheetContextBuilder
                 request.Document, name))
             .ToArray();
 
-        var context = new
-        {
-            targetSheet = BuildSheet(targetSheet),
-
-            referenceSheets = referenceSheets
-                .Select(BuildSheet)
-                .ToArray()
-        };
-
-        string json = JsonSerializer.Serialize(context);
-
-        if (json.Length > _options.MaxContextCharacters)
-        {
-            throw new TemplateAnalysisException(
-                "AI分析用データが上限を超えています。");
-        }
-
-        return json;
+        return (targetSheet, referenceSheets);
     }
 
     /// <summary>
@@ -112,7 +111,7 @@ internal sealed class SpreadsheetContextBuilder
     /// <summary>
     /// ワークシートの分析用データを生成する
     /// </summary>
-    private object BuildSheet(DocumentSheet sheet)
+    private object BuildSheet(DocumentSheet sheet, bool structureOnly = false)
     {
         if (sheet.Cells.Count > _options.MaxCellsPerSheet)
         {
@@ -140,7 +139,7 @@ internal sealed class SpreadsheetContextBuilder
                 .ToArray(),
 
             cells = sheet.Cells
-                .Select(BuildCell)
+                .Select(cell => BuildCell(cell, structureOnly))
                 .ToArray()
         };
     }
@@ -148,7 +147,7 @@ internal sealed class SpreadsheetContextBuilder
     /// <summary>
     /// セルの分析用データを生成する
     /// </summary>
-    private object BuildCell(DocumentCell cell)
+    private object BuildCell(DocumentCell cell, bool structureOnly)
     {
         return new
         {
@@ -158,11 +157,11 @@ internal sealed class SpreadsheetContextBuilder
 
             type = cell.DataType.ToString(),
 
-            text = cell.HasFormula
+            text = structureOnly || cell.HasFormula
                 ? ""
                 : LimitText(cell.DisplayText),
 
-            raw = cell.HasFormula
+            raw = structureOnly || cell.HasFormula
                 ? ""
                 : LimitText(cell.RawValue),
 

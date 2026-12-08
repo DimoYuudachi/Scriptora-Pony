@@ -60,6 +60,7 @@ public sealed class MemoryDocumentExporter
     {
         var entries = request.Snapshot.Entries
             .Where(entry =>
+                entry.TemplateRegistrationId is null &&
                 entry.IsConfirmed &&
                 entry.Sensitivity !=
                     MemorySensitivity.Restricted &&
@@ -78,6 +79,7 @@ public sealed class MemoryDocumentExporter
         var checkpoints = request.IncludeCheckpoints
             ? request.Snapshot.Checkpoints
                 .Where(checkpoint =>
+                    checkpoint.TemplateRegistrationId is null &&
                     checkpoint.Sensitivity !=
                         MemorySensitivity.Restricted &&
                     checkpoint.Sensitivity <=
@@ -89,8 +91,15 @@ public sealed class MemoryDocumentExporter
 
         return request.Snapshot with
         {
+            SchemaVersion = Math.Min(request.Snapshot.SchemaVersion, MemorySnapshot.LegacySchemaVersion),
             Entries = entries,
-            Checkpoints = checkpoints
+            Checkpoints = checkpoints,
+            Analyses = request.Snapshot.Analyses.Where(analysis => analysis.TemplateSource is null &&
+                analysis.Migration is null && analysis.EntryIds.All(allowedIds.Contains)).ToArray(),
+            SourceObservations = request.Snapshot.SourceObservations
+                .Where(pair => !pair.Key.StartsWith("template-memory:", StringComparison.Ordinal)).ToDictionary(),
+            AnalyzedSourceObservations = request.Snapshot.AnalyzedSourceObservations
+                .Where(pair => !pair.Key.StartsWith("template-memory:", StringComparison.Ordinal)).ToDictionary()
         };
     }
 

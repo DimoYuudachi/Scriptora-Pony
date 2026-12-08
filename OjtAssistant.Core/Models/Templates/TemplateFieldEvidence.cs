@@ -8,6 +8,8 @@ public enum TemplateEvidenceKind
     HistoricalLayout
 }
 
+public sealed record TemplateEvidenceReference(TemplateEvidenceKind Kind, string SheetName, CellRange Range);
+
 public sealed record TemplateFieldEvidence
 {
     public TemplateFieldEvidence(string fieldId, TemplateEvidenceKind kind, string documentId, string sheetName,

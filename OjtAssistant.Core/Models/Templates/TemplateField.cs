@@ -31,5 +31,14 @@ public sealed class TemplateField
     public double? MaxValue { get; init; }
 
     public int? MaxLength { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TemplateEvidenceReference>? Evidence
+    {
+        get => _evidence;
+        init => _evidence = value is null ? null : Array.AsReadOnly(value.ToArray());
+    }
+
+    private readonly IReadOnlyList<TemplateEvidenceReference>? _evidence;
 }
 

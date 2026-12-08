@@ -38,6 +38,8 @@ public sealed class CachedTemplateAnalysisService
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
+        if (!request.AllowAiProcessing)
+            throw new TemplateAnalysisException("AIによるデータ処理が許可されていません。");
 
         // 実際の分析入力をキーにする。ファイル名や無関係なシートには依存しない。
         var context = _contextBuilder.Build(request);

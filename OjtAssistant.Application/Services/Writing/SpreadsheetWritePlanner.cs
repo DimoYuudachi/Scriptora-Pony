@@ -200,7 +200,7 @@ public sealed class SpreadsheetWritePlanner
                     "承認済み項目が重複しています。");
             }
 
-            if (!generatedIds.Contains(approved.FieldId))
+            if (!request.TemplateTypedValues && !generatedIds.Contains(approved.FieldId))
             {
                 throw new InvalidDataException(
                     "生成されていない項目が指定されています。");
@@ -214,7 +214,8 @@ public sealed class SpreadsheetWritePlanner
                     "テンプレートに存在しない項目です。");
             }
 
-            if (!field.Range.Contains(approved.Position))
+            if (!field.Range.Contains(approved.Position) ||
+                (request.TemplateTypedValues && field.Range.Start != approved.Position))
             {
                 throw new InvalidDataException(
                     "許可された書き込み範囲外です。");
@@ -253,7 +254,10 @@ public sealed class SpreadsheetWritePlanner
 
                 Position = approved.Position,
 
-                Value = approved.Value
+                Value = request.TemplateTypedValues
+                    ? TemplateCellValue.Normalize(approved.Value, field, System.Globalization.CultureInfo.InvariantCulture)
+                    : approved.Value,
+                DataType = request.TemplateTypedValues ? field.DataType : null
             });
         }
 

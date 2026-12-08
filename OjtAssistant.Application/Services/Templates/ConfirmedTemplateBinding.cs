@@ -5,15 +5,6 @@ using OjtAssistant.Core.Models.Templates;
 
 namespace OjtAssistant.Application.Services.Templates;
 
-public enum FieldBindingState
-{
-    Pending,
-    Absent,
-    Bound
-}
-
-public sealed record FieldBinding(FieldBindingState State, CellRange? Range = null);
-
 /// <summary>An approved mapping for one workbook sheet, independent of the analysis cache.</summary>
 public sealed class ConfirmedTemplateBinding
 {
@@ -74,14 +65,26 @@ public sealed class ConfirmedTemplateBinding
     public string ConfirmedBy { get; }
     public DateTimeOffset ConfirmedAt { get; }
     public TemplateStructureFingerprint Fingerprint { get; }
+    public CellRange Layout => _layout;
+    public IReadOnlyList<CellPosition> FixedLabels => _labels;
     public IReadOnlyDictionary<string, FieldBinding> Fields { get; }
 
     public bool CanReuse(MemoryScope scope, Guid templateId, int templateVersion, string documentId, DocumentSheet sheet) =>
         scope == Version.Scope && templateId == Version.TemplateId && templateVersion == Version.Number &&
-        documentId == DocumentId && sheet.Name == SheetName && !sheet.IsHidden &&
-        _slots.All(slot => sheet.UsedRange is { } used && used.Contains(slot.Start) && used.Contains(slot.End)) &&
-        (IsHistorical || !sheet.Cells.Any(cell => !cell.IsEmpty && _slots.Any(slot => slot.Contains(cell.Position)))) &&
-        Fingerprint == ComputeFingerprint(sheet);
+        documentId == DocumentId && MatchesCurrentSheet(sheet, SheetName, _layout, _labels, _slots, Fingerprint.Hash, IsHistorical);
+
+    internal static bool MatchesCurrentSheet(DocumentSheet sheet, TemplateSheetBinding binding, bool historical) =>
+        binding.FingerprintAlgorithm == TemplateStructureFingerprint.AlgorithmVersion &&
+        MatchesCurrentSheet(sheet, binding.SheetName, binding.Layout, binding.FixedLabels,
+            binding.Fields.Values.Where(field => field.Range is not null).Select(field => field.Range!).ToArray(),
+            binding.Fingerprint, historical);
+
+    private static bool MatchesCurrentSheet(DocumentSheet sheet, string name, CellRange layout,
+        IReadOnlyList<CellPosition> labels, IReadOnlyList<CellRange> slots, string fingerprint, bool historical) =>
+        sheet.Name == name && !sheet.IsHidden &&
+        slots.All(slot => sheet.UsedRange is { } used && used.Contains(slot.Start) && used.Contains(slot.End)) &&
+        (historical || !sheet.Cells.Any(cell => !cell.IsEmpty && slots.Any(slot => slot.Contains(cell.Position)))) &&
+        fingerprint == TemplateStructureFingerprint.Compute(sheet, layout, labels, slots).Hash;
 
     public IReadOnlyList<string> GetPublishBlockers(IReadOnlyDictionary<string, string?> confirmedInputs,
         IReadOnlyDictionary<string, string?> confirmedFields) =>

@@ -28,6 +28,8 @@ public sealed record MemoryEntry
     public string? DocumentId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? TemplateRegistrationId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TemplateMemoryInfo? TemplateMemory { get; init; }
     public DateOnly? RecordDate { get; init; }
 
     public IReadOnlyList<string> Tags { get; init; }

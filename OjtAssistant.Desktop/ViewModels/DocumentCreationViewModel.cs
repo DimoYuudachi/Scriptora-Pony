@@ -18,7 +18,7 @@ namespace OjtAssistant.Desktop.ViewModels;
 public sealed partial class DocumentCreationViewModel
     : ObservableObject
 {
-    private readonly WeeklyDocumentWorkflow _workflow;
+    private readonly IDocumentCreationWorkflow _workflow;
     private readonly IMemoryStore _memoryStore;
     private readonly AiSettings _settings;
     private readonly string _sourceFilePath;
@@ -39,7 +39,8 @@ public sealed partial class DocumentCreationViewModel
         try
         {
             var snapshot = await _memoryStore.LoadAsync(_scope);
-            var latest = snapshot?.Entries.Max(entry => (DateTimeOffset?)entry.UpdatedAt);
+            var latest = snapshot?.Entries.Where(entry => entry.TemplateRegistrationId is null)
+                .Max(entry => (DateTimeOffset?)entry.UpdatedAt);
             message = latest.HasValue ? UiText.Format("Memory.LastSave", latest.Value.ToLocalTime())
                 : UiText.Get("Memory.NoSave");
         }
@@ -81,7 +82,7 @@ public sealed partial class DocumentCreationViewModel
     private string outputFilePath = string.Empty;
 
     public DocumentCreationViewModel(
-        WeeklyDocumentWorkflow workflow,
+        IDocumentCreationWorkflow workflow,
         IMemoryStore memoryStore,
         UiPreferences preferences,
         AiSettings settings,

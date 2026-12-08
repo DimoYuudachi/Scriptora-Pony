@@ -86,21 +86,10 @@ public sealed class SourceMemoryLearningService(IMemoryStore store, IMemoryExtra
             snapshot = await store.LoadAsync(scope, cancellationToken) ?? MemorySnapshot.CreateEmpty(scope);
             var previous = snapshot.Analyses.SingleOrDefault(record => record.SourceId == sourceId);
             if (previous?.ContentHash == fingerprint) return snapshot;
-            var retained = snapshot.Analyses.Where(record => record.SourceId != sourceId).ToArray();
-            var shared = retained.SelectMany(record => record.EntryIds).ToHashSet();
-            var next = RemoveOwnedEntries(snapshot, (previous?.EntryIds ?? []).Where(id => !shared.Contains(id)));
-            var indexed = next.Entries.Where(entry => shared.Contains(entry.Id)).Concat(entries).ToLookup(MemoryKey);
-            var linked = entries.Select(entry => indexed[MemoryKey(entry)].First()).DistinctBy(entry => entry.Id).ToArray();
-            var existing = next.Entries.Select(entry => entry.Id).ToHashSet();
-            next = next with {
-                Entries = next.Entries.Concat(linked.Where(entry => !existing.Contains(entry.Id))).ToArray(),
-                Analyses = snapshot.Analyses.Where(record => record.SourceId != sourceId).Append(new MemoryAnalysisRecord {
+            var next = ApplySources(snapshot, [(new MemoryAnalysisRecord {
                     SourceId = sourceId, ContentHash = fingerprint, AnalyzerVersion = AiMemoryExtractor.AnalysisVersion,
-                    DocumentId = documentId, RecordDate = recordDate, Revision = (previous?.Revision ?? 0) + 1,
-                    InputHash = structuralHash,
-                    EntryIds = linked.Select(entry => entry.Id).ToArray(), UpdatedAt = now
-                }).ToArray()
-            };
+                    DocumentId = documentId, RecordDate = recordDate, InputHash = structuralHash, UpdatedAt = now
+                }, entries)], new HashSet<string>(StringComparer.Ordinal));
             try { return await store.SaveAsync(next, snapshot.Version, "分析した記憶を更新", cancellationToken); }
             catch (MemoryConcurrencyException) when (attempt < 4) { }
         }
@@ -115,24 +104,59 @@ public sealed class SourceMemoryLearningService(IMemoryStore store, IMemoryExtra
             if (snapshot is null) return;
             var removed = snapshot.Analyses.Where(record => record.SourceId.StartsWith(prefix, StringComparison.Ordinal) && !present.Contains(record.SourceId)).ToArray();
             if (removed.Length == 0) return;
-            var shared = snapshot.Analyses.Except(removed).SelectMany(record => record.EntryIds).ToHashSet();
-            var next = RemoveOwnedEntries(snapshot, removed.SelectMany(record => record.EntryIds).Where(id => !shared.Contains(id)));
-            next = next with { Analyses = snapshot.Analyses.Except(removed).ToArray() };
+            var next = ApplySources(snapshot, [], removed.Select(record => record.SourceId).ToHashSet(StringComparer.Ordinal));
             try { await store.SaveAsync(next, snapshot.Version, "削除された文書の記憶を更新", cancellationToken); return; }
             catch (MemoryConcurrencyException) when (attempt < 4) { }
         }
     }
 
-    private static (string?, DateOnly?, MemoryCategory, MemoryStatus, string, string?) MemoryKey(MemoryEntry entry) =>
-        (entry.DocumentId, entry.RecordDate, entry.Category, entry.Status, entry.Content.Trim().Normalize(), entry.Evidence?.Trim().Normalize());
-
-    private static MemorySnapshot RemoveOwnedEntries(MemorySnapshot snapshot, IEnumerable<Guid> ids)
+    internal static MemorySnapshot ApplySources(MemorySnapshot snapshot,
+        IReadOnlyList<(MemoryAnalysisRecord Record, MemoryEntry[] Entries)> updates, IReadOnlySet<string> deleted)
     {
-        var removed = ids.ToHashSet();
+        if (updates.Count == 0 && deleted.Count == 0)
+            return snapshot;
+
+        var replacing = updates.Select(update => update.Record.SourceId).ToHashSet(StringComparer.Ordinal);
+        var removed = snapshot.Analyses.Where(record => replacing.Contains(record.SourceId) || deleted.Contains(record.SourceId))
+            .ToDictionary(record => record.SourceId, StringComparer.Ordinal);
+        var retained = snapshot.Analyses.Where(record => !removed.ContainsKey(record.SourceId)).ToList();
+        var shared = retained.SelectMany(record => record.EntryIds).ToHashSet();
+        var discarded = removed.Values.SelectMany(record => record.EntryIds).Where(id => !shared.Contains(id)).ToHashSet();
         var referenced = snapshot.Checkpoints.SelectMany(checkpoint => checkpoint.RelatedMemoryIds).ToHashSet();
-        return snapshot with { Entries = snapshot.Entries.Where(entry => !removed.Contains(entry.Id) || referenced.Contains(entry.Id))
-            .Select(entry => removed.Contains(entry.Id) ? entry with { Status = MemoryStatus.Archived } : entry).ToArray() };
+        var entries = snapshot.Entries.Where(entry => !discarded.Contains(entry.Id) || referenced.Contains(entry.Id))
+            .Select(entry => discarded.Contains(entry.Id) ? entry with
+            {
+                Status = MemoryStatus.Archived,
+                TemplateMemory = entry.TemplateMemory is { } info ? info with { Grant = null } : null
+            } : entry).ToList();
+        var indexed = entries.Where(entry => shared.Contains(entry.Id)).GroupBy(MemoryKey)
+            .ToDictionary(group => group.Key, group => group.First());
+        foreach (var (record, candidates) in updates)
+        {
+            var ids = new HashSet<Guid>();
+            foreach (var candidate in candidates)
+            {
+                var key = MemoryKey(candidate);
+                if (!indexed.TryGetValue(key, out var known))
+                {
+                    known = candidate;
+                    indexed.Add(key, known);
+                    entries.Add(known);
+                }
+                ids.Add(known.Id);
+            }
+            retained.Add(record with
+            {
+                EntryIds = ids.ToArray(),
+                Revision = (removed.GetValueOrDefault(record.SourceId)?.Revision ?? 0) + 1
+            });
+        }
+        return snapshot with { Entries = entries.ToArray(), Analyses = retained.ToArray() };
     }
+
+    private static (Guid?, TemplateMemoryInfo?, MemorySensitivity?, string?, DateOnly?, MemoryCategory, MemoryStatus, string, string?) MemoryKey(MemoryEntry entry) =>
+        (entry.TemplateRegistrationId, entry.TemplateMemory, entry.TemplateRegistrationId is null ? null : entry.Sensitivity,
+            entry.DocumentId, entry.RecordDate, entry.Category, entry.Status, entry.Content.Trim().Normalize(), entry.Evidence?.Trim().Normalize());
 
     public async Task<IAsyncDisposable?> AcquireAsync(MemoryScope scope, string sourceId, CancellationToken cancellationToken) =>
         store is IMemoryAnalysisLock locking ? await locking.AcquireAnalysisLockAsync(scope, sourceId, cancellationToken) : null;

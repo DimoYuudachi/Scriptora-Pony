@@ -87,7 +87,7 @@ public sealed class ClosedXmlSpreadsheetWriter
 
                 // 数式として解釈せず、文字列として保存する
                 cell.Value = XLCellValue.FromObject(
-                    operation.Value);
+                    TemplateCellValue.ToNative(operation.Value, operation.DataType));
             }
 
             cancellationToken.ThrowIfCancellationRequested();

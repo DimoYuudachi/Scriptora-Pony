@@ -67,6 +67,9 @@ public sealed class AiContentGenerator
                 "AIの処理方式が一致しません。");
         }
 
+        if (request.TemplateContext is not null)
+            return await TemplateGenerationPrompt.GenerateAsync(request, _provider, _responseParser, cancellationToken);
+
         var userPrompt =
             _promptBuilder.BuildUserPrompt(request);
 

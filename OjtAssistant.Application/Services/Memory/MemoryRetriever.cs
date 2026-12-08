@@ -36,10 +36,19 @@ public sealed class MemoryRetriever : IMemoryRetriever
                 nameof(scorer));
     }
 
-    public async Task<IReadOnlyList<MemoryEntry>>
+    public Task<IReadOnlyList<MemoryEntry>>
         RetrieveAsync(
             MemoryContextRequest request,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default) =>
+        RetrieveCoreAsync(request, entry => _accessPolicy.CanUse(entry, request), null, cancellationToken);
+
+    internal Task<IReadOnlyList<MemoryEntry>> RetrieveTemplateAsync(MemoryContextRequest request, TemplateMemoryUse use,
+        IReadOnlyDictionary<string, string> compatibleFields, MemorySnapshot current, CancellationToken cancellationToken) =>
+        RetrieveCoreAsync(request, entry => MemoryAccessPolicy.CanUseTemplateEntry(entry, request, use, compatibleFields),
+            current, cancellationToken);
+
+    private async Task<IReadOnlyList<MemoryEntry>> RetrieveCoreAsync(MemoryContextRequest request,
+        Func<MemoryEntry, bool> canUse, MemorySnapshot? current, CancellationToken cancellationToken)
     {
         _accessPolicy.ValidateRequest(request);
 
@@ -47,10 +56,14 @@ public sealed class MemoryRetriever : IMemoryRetriever
 
         var entries = new List<MemoryEntry>();
 
-        await AddEntriesAsync(
-            entries,
-            request.Scope,
-            cancellationToken);
+        if (current is not null)
+        {
+            if (current.Scope != request.Scope)
+                throw new MemoryValidationException("取得したメモリの所属範囲が一致しません。");
+            entries.AddRange(current.Entries);
+        }
+        else
+            await AddEntriesAsync(entries, request.Scope, cancellationToken);
 
         if (MemoryAccessPolicy.IncludesSharedMemory(request) &&
             request.Scope.WorkspaceId !=
@@ -69,13 +82,14 @@ public sealed class MemoryRetriever : IMemoryRetriever
         cancellationToken.ThrowIfCancellationRequested();
 
         var results = entries
-            .Where(entry =>
-                _accessPolicy.CanUse(entry, request))
+            .Where(canUse)
             .OrderByDescending(entry =>
                 _scorer.Calculate(entry, request))
             .ThenByDescending(entry => entry.UpdatedAt)
             .ThenBy(entry => entry.Id)
-            .GroupBy(entry => entry.Content.Trim(), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(entry => current is null
+                ? entry.Content.Trim()
+                : entry.TemplateMemory!.FieldId + "\u001f" + entry.Content.Trim(), StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
             .Take(request.MaximumEntries)
             .ToArray();

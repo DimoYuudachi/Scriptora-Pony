@@ -21,7 +21,15 @@ public sealed class GenerationResponseParser
         string content,
         IReadOnlySet<string> allowedFieldIds,
         IReadOnlySet<string> allowedEvidenceIds,
-        IReadOnlySet<string>? historicalDraftFields = null)
+        IReadOnlySet<string>? historicalDraftFields = null) =>
+        ParseCore(content, allowedFieldIds, allowedEvidenceIds, historicalDraftFields, advisoryEvidence: false);
+
+    internal IReadOnlyList<GeneratedFieldValue> ParseSuggestions(string content,
+        IReadOnlySet<string> allowedFieldIds, IReadOnlySet<string> allowedEvidenceIds) =>
+        ParseCore(content, allowedFieldIds, allowedEvidenceIds, null, advisoryEvidence: true);
+
+    private static IReadOnlyList<GeneratedFieldValue> ParseCore(string content, IReadOnlySet<string> allowedFieldIds,
+        IReadOnlySet<string> allowedEvidenceIds, IReadOnlySet<string>? historicalDraftFields, bool advisoryEvidence)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(content);
 
@@ -56,7 +64,7 @@ public sealed class GenerationResponseParser
                 "生成結果の形式が正しくありません。");
         }
 
-        if (fields.GetArrayLength() >
+        if (!advisoryEvidence && fields.GetArrayLength() >
             allowedFieldIds.Count)
         {
             throw new InvalidDataException(
@@ -80,17 +88,25 @@ public sealed class GenerationResponseParser
             var fieldId = ReadRequiredString(
                 field, "fieldId");
 
-            var value = ReadRequiredString(
-                field, "value");
+            var value = advisoryEvidence && field.TryGetProperty("value", out var scalar) &&
+                scalar.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False
+                    ? scalar.GetRawText()
+                    : advisoryEvidence ? ReadOptionalString(field, "value") : ReadRequiredString(field, "value");
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
 
             if (!allowedFieldIds.Contains(fieldId))
             {
+                if (advisoryEvidence)
+                    continue;
                 throw new InvalidDataException(
                     "許可されていない項目IDです。");
             }
 
             if (!processedIds.Add(fieldId))
             {
+                if (advisoryEvidence)
+                    continue;
                 throw new InvalidDataException(
                     "生成項目IDが重複しています。");
             }
@@ -104,7 +120,7 @@ public sealed class GenerationResponseParser
             var evidenceIds = ReadEvidenceIds(
                 field,
                 allowedEvidenceIds,
-                historicalDraftFields?.Contains(fieldId) == true);
+                historicalDraftFields?.Contains(fieldId) == true, advisoryEvidence);
 
             var reason = ReadOptionalString(
                 field, "reason");
@@ -209,12 +225,14 @@ public sealed class GenerationResponseParser
     private static IReadOnlyList<string> ReadEvidenceIds(
         JsonElement field,
         IReadOnlySet<string> allowedEvidenceIds,
-        bool allowHistoricalDraft)
+        bool allowHistoricalDraft, bool advisoryEvidence)
     {
         if (!field.TryGetProperty(
                 "evidenceIds", out var evidence) ||
             evidence.ValueKind != JsonValueKind.Array)
         {
+            if (advisoryEvidence)
+                return [];
             throw new InvalidDataException(
                 "根拠IDの形式が正しくありません。");
         }
@@ -226,6 +244,8 @@ public sealed class GenerationResponseParser
         {
             if (item.ValueKind != JsonValueKind.String)
             {
+                if (advisoryEvidence)
+                    continue;
                 throw new InvalidDataException(
                     "根拠IDの形式が正しくありません。");
             }
@@ -235,18 +255,20 @@ public sealed class GenerationResponseParser
             if (string.IsNullOrWhiteSpace(id) ||
                 !allowedEvidenceIds.Contains(id))
             {
+                if (advisoryEvidence)
+                    continue;
                 throw new InvalidDataException(
                     "存在しない根拠IDが指定されています。");
             }
 
-            if (!ids.Add(id))
+            if (!ids.Add(id) && !advisoryEvidence)
             {
                 throw new InvalidDataException(
                     "根拠IDが重複しています。");
             }
         }
 
-        if (ids.Count == 0 && !allowHistoricalDraft)
+        if (ids.Count == 0 && !allowHistoricalDraft && !advisoryEvidence)
         {
             throw new InvalidDataException(
                 "生成内容に根拠がありません。");

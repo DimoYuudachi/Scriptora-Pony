@@ -15,7 +15,7 @@ public sealed class WeeklyDocumentWorkflow(
     ITemplateAnalysisCache templates,
     WorkflowRecoveryService recovery,
     IWorkflowCheckpointStore checkpoints,
-    WeeklyHistoryMemoryService? history = null)
+    WeeklyHistoryMemoryService? history = null) : IDocumentCreationWorkflow
 {
     public async Task<WorkflowDraft?> GenerateAsync(MemoryScope scope, string path, string sheet, DateOnly date,
         IReadOnlyList<string> work, string instructions, MemoryProcessingMode processingMode,
@@ -65,31 +65,7 @@ public sealed class WeeklyDocumentWorkflow(
         var checkpoint = await recovery.ResumeAsync(draft.Scope, draft.Id);
         checkpoint = await recovery.SaveReviewAsync(draft.Scope, draft.Id, checkpoint.Revision, fields);
 
-        var destination = Path.GetFullPath(path);
-        var stagingPath = Path.Combine(Path.GetDirectoryName(destination)!, $".scriptora-{Guid.NewGuid():N}.xlsx");
-        try
-        {
-            var result = await documents.ExportAsync(new WorkflowExportRequest
-            {
-                Scope = draft.Scope,
-                Draft = draft,
-                ApprovedFields = fields,
-                OutputFilePath = stagingPath
-            });
-            var pending = await recovery.PrepareExportAsync(checkpoint, destination, result);
-            File.Move(stagingPath, destination, overwrite: false);
-            published(destination);
-            return await recovery.RecoverPublishedExportAsync(pending)
-                ?? throw new InvalidDataException("出力ファイルを確認できませんでした。");
-        }
-        finally
-        {
-            try { File.Delete(stagingPath); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                System.Diagnostics.Trace.TraceWarning("Staged workbook cleanup failed ({0}).", exception.GetType().Name);
-            }
-        }
+        return await new WorkflowPublisher(documents, recovery).PublishAsync(checkpoint, path, published);
     }
 
     public Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions) =>

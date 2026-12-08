@@ -289,7 +289,7 @@ public sealed class JsonWorkflowCheckpointStore
         Guid draftId)
     {
         if (checkpoint.SchemaVersion !=
-            WorkflowCheckpoint.CurrentSchemaVersion)
+            (checkpoint.Draft?.TemplateContext is null ? WorkflowCheckpoint.LegacySchemaVersion : WorkflowCheckpoint.CurrentSchemaVersion))
         {
             throw new NotSupportedException(
                 "未対応のデータ形式です。");

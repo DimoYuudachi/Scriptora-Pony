@@ -5,7 +5,8 @@
 /// </summary>
 public sealed record MemorySnapshot
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int LegacySchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     public int SchemaVersion { get; init; }
         = CurrentSchemaVersion;

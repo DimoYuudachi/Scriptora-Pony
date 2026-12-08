@@ -7,10 +7,15 @@ namespace OjtAssistant.Infrastructure.Storage.Memory;
 /// </summary>
 internal static class AtomicFileWriter
 {
-    public static async Task WriteNewAsync(
+    public static Task WriteNewAsync(
         string destination,
         string content,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(destination, (stream, token) => stream.WriteAsync(
+            Encoding.UTF8.GetBytes(content).AsMemory(), token).AsTask(), overwrite: false, cancellationToken);
+
+    public static async Task WriteAsync(string destination,
+        Func<Stream, CancellationToken, Task> write, bool overwrite, CancellationToken cancellationToken)
     {
         var directory =
             Path.GetDirectoryName(destination)
@@ -26,9 +31,6 @@ internal static class AtomicFileWriter
 
         try
         {
-            var bytes =
-                Encoding.UTF8.GetBytes(content);
-
             await using (var stream = new FileStream(
                 temporaryPath,
                 FileMode.CreateNew,
@@ -37,9 +39,7 @@ internal static class AtomicFileWriter
                 bufferSize: 8192,
                 useAsync: true))
             {
-                await stream.WriteAsync(
-                    bytes.AsMemory(),
-                    cancellationToken);
+                await write(stream, cancellationToken);
 
                 await stream.FlushAsync(
                     cancellationToken);
@@ -50,11 +50,10 @@ internal static class AtomicFileWriter
             cancellationToken
                 .ThrowIfCancellationRequested();
 
-            // 既存のバージョンは上書きしない
             File.Move(
                 temporaryPath,
                 destination,
-                overwrite: false);
+                overwrite);
         }
         finally
         {

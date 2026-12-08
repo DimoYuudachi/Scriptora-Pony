@@ -129,8 +129,8 @@ public sealed class MemoryCandidateValidator
         var existingContents = new HashSet<string>(
     request.ExistingMemories
         .Where(memory =>
-            memory.Status == MemoryStatus.Confirmed ||
-            memory.Status == MemoryStatus.PendingReview)
+            memory.TemplateRegistrationId is null &&
+            memory.Status is MemoryStatus.Confirmed or MemoryStatus.PendingReview)
         .Select(memory => Normalize(memory.Content)),
     StringComparer.OrdinalIgnoreCase);
 
@@ -200,6 +200,15 @@ public sealed class MemoryCandidateValidator
                 "信頼度が正しくありません。");
         }
     }
+
+    internal static void ValidateTemplateCandidate(string title, string content, string evidence)
+    {
+        ValidateText(title, MaximumTitleLength);
+        ValidateText(content, MaximumContentLength);
+        ValidateTemplateSource(evidence);
+    }
+
+    internal static void ValidateTemplateSource(string text) => ValidateText(text, MaximumEvidenceLength);
 
     /// <summary>
     /// 文字列の長さと機密情報を検証する

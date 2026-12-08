@@ -36,4 +36,5 @@ public sealed record SpreadsheetWriteRequest
     } = Array.Empty<ApprovedFieldValue>();
 
     public bool AllowOverwriteExistingCells { get; init; }
+    public bool TemplateTypedValues { get; init; }
 }

@@ -32,6 +32,7 @@ public sealed class WorkflowRecoveryService
         var checkpoint = new WorkflowCheckpoint
         {
             Draft = draft,
+            SchemaVersion = draft.TemplateContext is null ? WorkflowCheckpoint.LegacySchemaVersion : WorkflowCheckpoint.CurrentSchemaVersion,
 
             Revision = 1,
 
@@ -107,9 +108,10 @@ public sealed class WorkflowRecoveryService
                 "確認内容が既に更新されています。");
         }
 
-        ValidateApprovedFields(
-            checkpoint.Draft,
-            approvedFields);
+        if (checkpoint.Draft.TemplateContext is not null)
+            OjtAssistant.Application.Services.Generation.TemplateDraftReview.Validate(checkpoint.Draft, approvedFields, publishing: false);
+        else
+            ValidateApprovedFields(checkpoint.Draft, approvedFields);
 
         var updated = checkpoint with
         {
@@ -230,6 +232,7 @@ public sealed class WorkflowRecoveryService
         var updated = checkpoint with
         {
             IsCompleted = true,
+            PublishedOutputHash = checkpoint.Draft.TemplateContext is null ? null : checkpoint.PendingOutputHash,
             PendingOutputHash = null,
 
             OutputFilePath = outputPath,

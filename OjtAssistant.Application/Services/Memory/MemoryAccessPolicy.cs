@@ -71,13 +71,26 @@ public sealed class MemoryAccessPolicy
 
         ArgumentNullException.ThrowIfNull(request);
 
-        return entry.Status == MemoryStatus.Confirmed &&
+        return entry.TemplateMemory is null && CanAccessEntry(entry, request);
+    }
+
+    private static bool CanAccessEntry(MemoryEntry entry, MemoryContextRequest request) =>
+               entry.Status == MemoryStatus.Confirmed &&
                entry.TemplateRegistrationId == request.TemplateRegistrationId &&
                (entry.DocumentId is null || entry.DocumentId == request.DocumentId) &&
                (!request.BeforeDate.HasValue || !entry.RecordDate.HasValue || entry.RecordDate.Value < request.BeforeDate.Value) &&
                IsScopeAllowed(entry.Scope, request) &&
                IsSensitivityAllowed(
                    entry.Sensitivity, request);
+
+    internal static bool CanUseTemplateEntry(MemoryEntry entry, MemoryContextRequest request,
+        TemplateMemoryUse use, IReadOnlyDictionary<string, string> compatibleFields)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return entry.TemplateMemory is { Grant: { } grant } info && CanAccessEntry(entry, request) &&
+            info.Supports(use) && grant.Use == use &&
+            grant.ApprovedAt <= now && (grant.ExpiresAt is null || grant.ExpiresAt > now) &&
+            compatibleFields.GetValueOrDefault(info.FieldId) == info.CompatibilityHash;
     }
 
     /// <summary>

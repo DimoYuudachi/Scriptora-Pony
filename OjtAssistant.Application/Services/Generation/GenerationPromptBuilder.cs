@@ -278,6 +278,7 @@ public sealed class GenerationPromptBuilder
         var candidates = request.Memory.Entries
             .Where(entry =>
                 entry.Scope.UserId == request.Scope.UserId &&
+                entry.TemplateRegistrationId is null &&
                 (entry.Scope.WorkspaceId ==
                     request.Scope.WorkspaceId ||
                  entry.Scope.WorkspaceId == "shared") &&

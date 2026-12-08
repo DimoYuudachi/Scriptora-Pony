@@ -12,6 +12,13 @@ public sealed record TemplateStructureFingerprint
     public const int AlgorithmVersion = 1;
     public string Hash { get; }
 
+    public static TemplateStructureFingerprint FromStored(int algorithmVersion, string hash)
+    {
+        if (algorithmVersion != AlgorithmVersion || hash is null || hash.Length != 64 || !hash.All(Uri.IsHexDigit))
+            throw new ArgumentException("Invalid template structure fingerprint.", nameof(hash));
+        return new TemplateStructureFingerprint(hash.ToUpperInvariant());
+    }
+
     public static TemplateStructureFingerprint Compute(DocumentSheet sheet, CellRange layout,
         IEnumerable<CellPosition> fixedLabels, IEnumerable<CellRange> fieldRanges)
     {

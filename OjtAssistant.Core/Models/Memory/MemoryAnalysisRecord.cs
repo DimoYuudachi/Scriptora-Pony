@@ -12,4 +12,8 @@ public sealed record MemoryAnalysisRecord
     public int Revision { get; init; } = 1;
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
     public IReadOnlyList<Guid> EntryIds { get; init; } = Array.Empty<Guid>();
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TemplateMemorySource? TemplateSource { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MemoryMigrationLink? Migration { get; init; }
 }

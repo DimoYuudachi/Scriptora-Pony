@@ -15,6 +15,7 @@
     <Content Include="TestData\OjtSample.xlsx">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\docs\experiments\phase0\samples\*.xlsx" Link="TestData\TemplateLearning\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

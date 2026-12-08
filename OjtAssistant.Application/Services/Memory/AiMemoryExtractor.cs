@@ -11,7 +11,7 @@ namespace OjtAssistant.Application.Services.Memory;
 /// <summary>
 /// AIによる長期記憶の抽出サービス
 /// </summary>
-public sealed class AiMemoryExtractor : IMemoryExtractor
+public sealed partial class AiMemoryExtractor : IMemoryExtractor
 {
     public const string AnalysisVersion = "memory-sources-v3";
     private readonly IAiProvider _provider;
@@ -229,7 +229,7 @@ public sealed class AiMemoryExtractor : IMemoryExtractor
 
                 ExistingMemories = request.ExistingMemories
                     .Where(memory =>
-                        memory.Scope == request.Scope && CanSend(memory.Sensitivity) &&
+                        memory.Scope == request.Scope && memory.TemplateRegistrationId is null && CanSend(memory.Sensitivity) &&
                         memory.Status == MemoryStatus.Confirmed)
                     .Select(memory => memory.Content)
             },

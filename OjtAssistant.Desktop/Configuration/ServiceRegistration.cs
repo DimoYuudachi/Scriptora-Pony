@@ -77,9 +77,11 @@ internal static class ServiceRegistration
         // テンプレート分析
         services.AddTransient<ITemplateAnalyzer, AiTemplateAnalyzer>();
         services.AddSingleton<ITemplateAnalysisCache, JsonTemplateAnalysisCache>();
+        services.AddSingleton<ITemplateRegistry, JsonTemplateRegistry>();
         services.AddTransient(provider => new CachedTemplateAnalysisService(
             provider.GetRequiredService<ITemplateAnalysisCache>(),
             () => provider.GetRequiredService<ITemplateAnalyzer>()));
+        services.AddTransient<TemplateLearningService>();
 
         // AI生成処理
         services.AddSingleton<GenerationPromptBuilder>();
@@ -91,7 +93,8 @@ internal static class ServiceRegistration
 
         services.AddSingleton<MemoryRelevanceScorer>();
 
-        services.AddSingleton<IMemoryRetriever, MemoryRetriever>();
+        services.AddSingleton<MemoryRetriever>();
+        services.AddSingleton<IMemoryRetriever>(provider => provider.GetRequiredService<MemoryRetriever>());
 
         services.AddSingleton<IMemoryContextBuilder, MemoryContextBuilder>();
 
@@ -102,13 +105,19 @@ internal static class ServiceRegistration
         services.AddSingleton<MemoryReviewService>();
 
         // AI関連のサービス
-        services.AddTransient<IMemoryExtractor>(provider =>
+        services.AddTransient(provider =>
         {
             var mode = provider.GetRequiredService<AiSettings>().GetProcessingMode();
             return new AiMemoryExtractor(provider.GetRequiredService<IAiProvider>(),
                 provider.GetRequiredService<MemoryCandidateValidator>(), mode,
                 allowExternalProcessing: mode == MemoryProcessingMode.ExternalAi);
         });
+        services.AddTransient<IMemoryExtractor>(provider => provider.GetRequiredService<AiMemoryExtractor>());
+        services.AddTransient(provider => new TemplateHistoryMemoryService(
+            provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<TemplateLearningService>(),
+            () => provider.GetRequiredService<AiMemoryExtractor>()));
+        services.AddSingleton<TemplateMemoryAccessService>();
+        services.AddSingleton<TemplateMemoryMigrationService>();
 
         services.AddTransient<WorkflowMemoryService>();
         services.AddTransient<SourceMemoryLearningService>();
@@ -116,6 +125,11 @@ internal static class ServiceRegistration
             provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<SourceMemoryLearningService>(), reportBatchSize: 3));
 
         services.AddTransient<WeeklyDocumentWorkflow>();
+        services.AddTransient<IDocumentCreationWorkflow>(provider => provider.GetRequiredService<WeeklyDocumentWorkflow>());
+        services.AddTransient<TemplateDocumentWorkflow>();
+        services.AddTransient(provider => new TemplateExportMemoryLearner(
+            provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<IWorkflowCheckpointStore>(),
+            () => provider.GetRequiredService<AiMemoryExtractor>()));
         services.AddTransient<IDocumentWorkflowService,
             DocumentWorkflowService>();
 

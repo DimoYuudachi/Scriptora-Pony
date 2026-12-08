@@ -8,10 +8,11 @@ namespace OjtAssistant.Core.Models.Workflow;
 /// </summary>
 public sealed record WorkflowCheckpoint
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int LegacySchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     public int SchemaVersion { get; init; }
-        = CurrentSchemaVersion;
+        = LegacySchemaVersion;
 
     public required WorkflowDraft Draft { get; init; }
 
@@ -26,6 +27,8 @@ public sealed record WorkflowCheckpoint
     public string? OutputFilePath { get; init; }
 
     public string? PendingOutputHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublishedOutputHash { get; init; }
 
     public long Revision { get; init; } = 1;
 

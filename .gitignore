@@ -5,6 +5,8 @@
 **/TestResults/
 artifacts/
 *.user
+__pycache__/
+*.pyc
 
 # Local task notes and private project memory
 task_plan.md
@@ -27,6 +29,11 @@ progress.md
 *.nupkg
 *.xlsx
 !/OjtAssistant.Tests/TestData/OjtSample.xlsx
+!/docs/experiments/phase0/samples/daily.xlsx
+!/docs/experiments/phase0/samples/expense.xlsx
+!/docs/experiments/phase0/samples/goals.xlsx
+!/docs/experiments/phase0/samples/ojt.xlsx
+!/docs/experiments/phase0/samples/test.xlsx
 *.xls
 *.xlsm
 *.xlsb

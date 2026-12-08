@@ -38,6 +38,7 @@ public sealed class MemorySnapshotValidator
         }
 
         var memoryIds = new HashSet<Guid>();
+        var templateOwners = new Dictionary<Guid, (Guid TemplateId, string? DocumentId)>();
 
         foreach (var entry in snapshot.Entries)
         {
@@ -48,6 +49,8 @@ public sealed class MemorySnapshotValidator
                 throw new MemoryValidationException(
                     "メモリIDが重複しています。");
             }
+            if (entry.TemplateRegistrationId is { } templateId)
+                templateOwners.Add(entry.Id, (templateId, entry.DocumentId));
         }
 
         var checkpointIds = new HashSet<Guid>();
@@ -67,6 +70,19 @@ public sealed class MemorySnapshotValidator
                 analysis.Revision < 1 || analysis.UpdatedAt == default || analysis.EntryIds is null ||
                 analysis.EntryIds.Distinct().Count() != analysis.EntryIds.Count || analysis.EntryIds.Any(id => !memoryIds.Contains(id)))
                 throw new MemoryValidationException("記憶の分析履歴が正しくありません。");
+
+            var owner = analysis.TemplateSource?.TemplateId ?? analysis.Migration?.TemplateId;
+            if ((analysis.TemplateSource is not null && analysis.Migration is not null) ||
+                owner == Guid.Empty ||
+                (owner.HasValue && analysis.EntryIds.Any(id =>
+                    templateOwners.GetValueOrDefault(id) != (owner.Value, analysis.DocumentId))) ||
+                (analysis.TemplateSource is { } source &&
+                    (string.IsNullOrWhiteSpace(analysis.DocumentId) || string.IsNullOrWhiteSpace(source.SheetName) ||
+                        string.IsNullOrWhiteSpace(source.ObserverId))) ||
+                (analysis.Migration is { } migration && (migration.BatchId == Guid.Empty || migration.LegacyEntryId == Guid.Empty ||
+                    string.IsNullOrWhiteSpace(migration.LegacySourceId) || !IsHash(migration.LegacyContentHash) ||
+                    migration.LegacySourceRevision < 1 || migration.LegacyEntryRevision < 1 || analysis.EntryIds.Count != 1)))
+                throw new MemoryValidationException("テンプレート記憶の分析履歴が正しくありません。");
         }
 
         foreach (var checkpoint in snapshot.Checkpoints)
@@ -122,7 +138,16 @@ public sealed class MemorySnapshotValidator
             entry.UpdatedAt);
 
         ValidateStrings(entry.Tags);
+
+        if (entry.TemplateMemory is { } info && (entry.TemplateRegistrationId is null || entry.TemplateRegistrationId == Guid.Empty ||
+            !Enum.IsDefined(info.Kind) || string.IsNullOrWhiteSpace(info.FieldId) ||
+            info.TemplateVersion < 1 || !IsHash(info.CompatibilityHash) ||
+            (info.Grant is { } grant && (entry.Status != MemoryStatus.Confirmed || !info.Supports(grant.Use) ||
+                grant.ApprovedAt == default || grant.ExpiresAt <= grant.ApprovedAt))))
+            throw new MemoryValidationException("テンプレート記憶の利用権限が正しくありません。");
     }
+
+    private static bool IsHash(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     /// <summary>
     /// チェックポイントを検証する

@@ -38,6 +38,7 @@ public sealed record ContentGenerationRequest
     public MemoryContext? Memory { get; init; }
     public string? ExpectedSourceHash { get; init; }
     public string? DocumentId { get; init; }
+    public TemplateGenerationContext? TemplateContext { get; init; }
 
     public IReadOnlyList<string> TargetFieldIds
     {

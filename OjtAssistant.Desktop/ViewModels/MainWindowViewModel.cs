@@ -142,7 +142,7 @@ public sealed partial class MainWindowViewModel
             GenerationMessage = string.Empty;
             NeedsAiConnection = false;
             var viewModel = new DocumentCreationViewModel(
-                _serviceProvider.GetRequiredService<WeeklyDocumentWorkflow>(),
+                _serviceProvider.GetRequiredService<IDocumentCreationWorkflow>(),
                 _serviceProvider.GetRequiredService<IMemoryStore>(),
                 _serviceProvider.GetRequiredService<UiPreferences>(),
                 _aiSettings,

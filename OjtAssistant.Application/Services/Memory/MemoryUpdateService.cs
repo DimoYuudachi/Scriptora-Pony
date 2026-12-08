@@ -48,7 +48,7 @@ public sealed class MemoryUpdateService
         // 最新の記憶を使用して重複を検証する
         var currentRequest = request with
         {
-            ExistingMemories = snapshot.Entries
+            ExistingMemories = snapshot.Entries.Where(entry => entry.TemplateRegistrationId is null).ToArray()
         };
 
         var validated = _validator.ValidateResult(

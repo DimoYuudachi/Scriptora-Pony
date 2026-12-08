@@ -121,7 +121,7 @@ public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryL
     public async Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions,
         ISpreadsheetReader reader, CancellationToken cancellationToken = default)
     {
-        if (!checkpoint.IsCompleted || string.IsNullOrWhiteSpace(checkpoint.OutputFilePath))
+        if (checkpoint.Draft.TemplateContext is not null || !checkpoint.IsCompleted || string.IsNullOrWhiteSpace(checkpoint.OutputFilePath))
             throw new InvalidOperationException("出力が完了していません。");
         var scope = checkpoint.Draft.Scope;
         var jobId = "export:" + checkpoint.Draft.Id;
@@ -155,8 +155,8 @@ public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryL
         var docId = await ResolveDocumentIdAsync(scope, path, cancellationToken);
         var jobs = await checkpoints.ListAsync(scope, cancellationToken);
         var recovery = new WorkflowRecoveryService(checkpoints);
-        foreach (var job in jobs.Where(job => job.Draft.Generation.TargetDate < cutoff ||
-                     (job.Draft.Generation.TargetDate == cutoff && job.PendingOutputHash is not null))
+        foreach (var job in jobs.Where(job => job.Draft.TemplateContext is null && (job.Draft.Generation.TargetDate < cutoff ||
+                     (job.Draft.Generation.TargetDate == cutoff && job.PendingOutputHash is not null)))
                  .OrderBy(job => job.UpdatedAt))
         {
             cancellationToken.ThrowIfCancellationRequested();

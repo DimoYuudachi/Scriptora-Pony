@@ -137,7 +137,7 @@ internal sealed class TemplateAnalysisPromptBuilder
             {
                 new AiMessage(
                     AiRole.System,
-                    SystemPrompt),
+                    request.StructureOnlyReferences ? SystemPrompt + StructureEvidencePrompt : SystemPrompt),
 
                 new AiMessage(
                     AiRole.User,
@@ -150,4 +150,14 @@ internal sealed class TemplateAnalysisPromptBuilder
                 _options.MaxOutputTokens
         };
     }
+
+    private const string StructureEvidencePrompt = """
+
+        参照シートからは構造、セル型と記入の有無だけを理解してください。
+        参照シートから今期の事実や記入内容を作成しないでください。
+        各フィールドの evidence は、構造を確認した箇所を示す配列です。
+        要素は kind ("TargetLayout" または "HistoricalLayout")、sheetName、
+        range (フィールドと同じ形式) を含みます。確認できない箇所は推測せず、
+        根拠がないときは空配列にしてください。
+        """;
 }

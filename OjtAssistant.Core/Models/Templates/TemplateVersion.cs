@@ -104,7 +104,25 @@ public sealed class TemplateVersion
     public IReadOnlyDictionary<string, FieldCondition> Conditions { get; }
     public string ApprovedBy { get; }
     public DateTimeOffset ApprovedAt { get; }
-    private IReadOnlyDictionary<string, FieldDataType> PublishedTypes { get; }
+    public IReadOnlyDictionary<string, FieldDataType> PublishedTypes { get; }
+
+    public static TemplateVersion FromStored(Guid templateId, int number, MemoryScope scope, TemplateDefinition definition,
+        TemplateStructureFingerprint structureFingerprint,
+        IReadOnlyDictionary<string, FieldCondition> conditions, string approvedBy, DateTimeOffset approvedAt,
+        IReadOnlyDictionary<string, FieldDataType> publishedTypes)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number);
+        if (templateId == Guid.Empty || publishedTypes is null ||
+            publishedTypes.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || !Enum.IsDefined(pair.Value)))
+            throw new ArgumentException("Invalid stored template identity or field history.");
+
+        var version = new TemplateVersion(templateId, number, scope, definition, structureFingerprint,
+            conditions, approvedBy, approvedAt, publishedTypes);
+        if (version.PublishedTypes.Count != publishedTypes.Count)
+            throw new ArgumentException("Stored template field history is incomplete.", nameof(publishedTypes));
+        return version;
+    }
 
     public static TemplateVersion Register(MemoryScope scope, TemplateDefinition definition,
         TemplateStructureFingerprint structureFingerprint,

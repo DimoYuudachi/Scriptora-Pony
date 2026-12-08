@@ -76,6 +76,8 @@ public sealed class MemoryDocumentImporter
                     : entry.Sensitivity,
 
                 SourceReference = null,
+                TemplateRegistrationId = null,
+                TemplateMemory = null,
 
                 Tags = entry.Tags.ToArray(),
 

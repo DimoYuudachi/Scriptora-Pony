@@ -12,4 +12,8 @@ public sealed record ApprovedFieldValue
     public required string Value { get; init; }
 
     public required CellPosition Position { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EvidenceId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApprovalFingerprint { get; init; }
 }

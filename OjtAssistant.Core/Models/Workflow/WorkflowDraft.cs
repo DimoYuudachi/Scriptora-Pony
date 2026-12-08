@@ -26,6 +26,8 @@ public sealed record WorkflowDraft
     public required string SourceFilePath { get; init; }
 
     public required string SourceFileHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TemplateGenerationContext? TemplateContext { get; init; }
     public IReadOnlyList<DateOnly> UsedMemoryDates { get; init; } = [];
     public IReadOnlyList<string> MemoryInstructions { get; init; } = Array.Empty<string>();
 
