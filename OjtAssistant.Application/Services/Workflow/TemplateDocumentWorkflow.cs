@@ -12,7 +12,7 @@ using OjtAssistant.Core.Models.Writing;
 namespace OjtAssistant.Application.Services.Workflow;
 
 public sealed record TemplateDocumentSelection(MemoryScope Scope, Guid TemplateId, string DocumentId, string SourcePath,
-    string TargetSheet, IReadOnlyList<string> ReferenceSheets, DateOnly? Period);
+    string TargetSheet, IReadOnlyList<string> ReferenceSheets, DateOnly? Period, int? ExpectedVersion = null);
 
 public sealed record TemplateDocumentInput(IReadOnlyList<TemplateCurrentFact> Facts,
     IReadOnlyDictionary<string, string?> ConfirmedInputs, string InputCulture,
@@ -39,13 +39,13 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
         foreach (var fact in input.Facts)
         {
             if (fact is null || fact.Fact is null || string.IsNullOrWhiteSpace(fact.Fact.Id) || !ids.Add(fact.Fact.Id) ||
-                !fields.TryGetValue(fact.FieldId, out var field) || !Enum.IsDefined(fact.Fact.Sensitivity))
+                (fact.FieldId is not null && !fields.ContainsKey(fact.FieldId)) || !Enum.IsDefined(fact.Fact.Sensitivity))
                 throw new InvalidDataException("Current facts must be unique and refer to bound fields.");
             if (string.IsNullOrWhiteSpace(fact.Fact.Content))
                 continue;
             // Source notes can describe a value without already being a valid Excel cell value.
             var content = fact.Fact.Content.Trim();
-            if (field.DataType != FieldDataType.Text)
+            if (fact.FieldId is { } fieldId && fields[fieldId] is { DataType: not FieldDataType.Text } field)
             {
                 try { content = TemplateCellValue.Normalize(content, field, culture); }
                 catch (InvalidDataException) { /* Preserve the original note for the draft. */ }
@@ -152,7 +152,9 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
                 Document = document, TargetSheetName = selection.TargetSheet,
                 ReferenceSheetNames = selection.ReferenceSheets
             }, selection.Period), selection.TemplateId, token);
-        return (binding ?? throw new InvalidDataException("The current workbook has no reusable confirmed binding."), hash);
+        if (binding is null || selection.ExpectedVersion is { } expected && expected != binding.Version.Number)
+            throw new InvalidDataException("The current workbook has no reusable confirmed binding for the selected version.");
+        return (binding, hash);
     }
 
     private Task<IReadOnlyList<TemplateMemoryReference>> ReadMemoryAsync(TemplateVersion version, string document,

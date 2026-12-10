@@ -21,6 +21,23 @@ public sealed class JsonTemplateRegistry(MemoryStorageOptions options) : ITempla
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
     };
 
+    public async IAsyncEnumerable<TemplateRegistration> ReadLatestAsync(MemoryScope scope,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var root = GetScopeRoot(scope);
+        if (!Directory.Exists(root))
+            yield break;
+
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Guid.TryParseExact(Path.GetFileName(directory), "N", out var id) && id != Guid.Empty &&
+                await LoadAsync(scope, id, cancellationToken: cancellationToken) is { } registration)
+                yield return registration;
+        }
+    }
+
     public Task<TemplateRegistration?> LoadAsync(MemoryScope scope, Guid templateId, int? version = null,
         CancellationToken cancellationToken = default)
     {
@@ -71,8 +88,11 @@ public sealed class JsonTemplateRegistry(MemoryStorageOptions options) : ITempla
     {
         if (templateId == Guid.Empty)
             throw new ArgumentException("Template ID cannot be empty.", nameof(templateId));
-        return Path.Combine(_paths.GetScopeDirectory(scope), "ApprovedTemplates", templateId.ToString("N"));
+        return Path.Combine(GetScopeRoot(scope), templateId.ToString("N"));
     }
+
+    private string GetScopeRoot(MemoryScope scope) =>
+        Path.Combine(_paths.GetScopeDirectory(scope), "ApprovedTemplates");
 
     private Task<FileStream> AcquireAsync(string directory, CancellationToken token) =>
         MemoryFileLock.AcquireAsync(Path.Combine(directory, ".registry.lock"), options.LockTimeout, token);

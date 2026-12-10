@@ -17,17 +17,24 @@
             <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
                 <DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
             </Style.Triggers></Style></StackPanel.Style>
-            <TextBlock Text="{StaticResource Work.Label}" FontWeight="SemiBold" Margin="0,0,0,6"/>
-            <TextBlock Text="{StaticResource Work.Help}"
+            <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Questions}"><ItemsControl.ItemTemplate><DataTemplate>
+                    <DockPanel Margin="0,0,0,4"><TextBlock Text="{Binding Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox ItemsSource="{Binding Answers}" SelectedItem="{Binding Answer}" DisplayMemberPath="Label" MinWidth="100"/>
+                    </DockPanel>
+                </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+            </ScrollViewer>
+            <TextBlock Text="{Binding InputLabel}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <TextBlock Text="{StaticResource Work.Help}" Visibility="{Binding IsWeekly, Converter={StaticResource BooleanToVisibilityConverter}}"
                        Foreground="{StaticResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
             <Grid>
                 <TextBox x:Name="WorkInput" Text="{Binding WorkContent, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsBusy}"
                          AcceptsReturn="True" TextWrapping="Wrap" MinLines="3" MaxLines="6" Padding="10,6"
                          VerticalScrollBarVisibility="Auto" TextChanged="OnInputChanged"/>
-                <TextBlock Text="{StaticResource Work.Placeholder}" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}"
-                           Margin="12,8" IsHitTestVisible="False" Visibility="{Binding IsWorkContentEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                <Border Visibility="{Binding IsWeekly, Converter={StaticResource BooleanToVisibilityConverter}}" IsHitTestVisible="False"><TextBlock Text="{StaticResource Work.Placeholder}" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}"
+                           Margin="12,8" IsHitTestVisible="False" Visibility="{Binding IsWorkContentEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/></Border>
             </Grid>
-            <WrapPanel Margin="0,8,0,6">
+            <WrapPanel Margin="0,8,0,6" Visibility="{Binding IsWeekly, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Button Content="{StaticResource Prompt.Learned}" Tag="できたこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
                 <Button Content="{StaticResource Prompt.Difficult}" Tag="できなかったこと" Click="OnInsertPrompt" Padding="9,3" MinHeight="28" Margin="0,0,8,0"/>
                 <Button Content="{StaticResource Prompt.NextWeek}" Tag="来週の予定" Click="OnInsertPrompt" Padding="9,3" MinHeight="28"/>
@@ -80,7 +87,7 @@
                             <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Padding" Value="6"/></Style></DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
                         <DataGridTemplateColumn Header="{StaticResource Result.Content}" Width="3*" MinWidth="260">
-                            <DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Value}" TextWrapping="Wrap" Margin="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock ToolTip="{Binding Reason}" Text="{Binding Value}" TextWrapping="Wrap" Margin="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
                             <DataGridTemplateColumn.CellEditingTemplate><DataTemplate><TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellEditingTemplate>
                         </DataGridTemplateColumn>
                     </DataGrid.Columns>
@@ -95,7 +102,7 @@
         <Grid Grid.Row="2" Margin="0,12,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="ResultStatus" Text="{Binding StatusMessage}" TextWrapping="Wrap" Margin="0,0,12,0" AutomationProperties.LiveSetting="Polite"/>
-            <Button Grid.Column="1" Content="{StaticResource Result.Export}" Command="{Binding ExportCommand}" Style="{StaticResource PrimaryButtonStyle}"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal"><Button Content="{StaticResource Action.Retry}" Command="{Binding RetryLearningCommand}" Visibility="{Binding CanRetryLearning, Converter={StaticResource BooleanToVisibilityConverter}}"/><Button Content="{StaticResource Result.Export}" Command="{Binding ExportCommand}" Style="{StaticResource PrimaryButtonStyle}"/></StackPanel>
         </Grid>
     </Grid>
 </Window>

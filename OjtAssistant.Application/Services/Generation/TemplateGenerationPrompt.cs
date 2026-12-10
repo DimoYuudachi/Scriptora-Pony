@@ -18,18 +18,18 @@ internal static class TemplateGenerationPrompt
             throw new UnauthorizedAccessException("Template generation permissions do not match.");
 
         var fields = request.Template.GetAllFields().ToArray();
-        var byField = context.Facts.GroupBy(item => item.FieldId, StringComparer.Ordinal)
+        var byField = context.Facts.Where(item => item.FieldId is not null).GroupBy(item => item.FieldId!, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
         var confirmed = byField.Where(pair => pair.Value.Select(item => item.Fact.Content).Distinct().Count() == 1)
             .ToDictionary(pair => pair.Key, pair => (string?)pair.Value[0].Fact.Content, StringComparer.Ordinal);
         var eligible = fields.Where(field => TemplateDraftReview.Applies(context, field.Id, confirmed) == true)
             .ToDictionary(field => field.Id, StringComparer.Ordinal);
-        var evidence = context.Facts.Where(item => eligible.ContainsKey(item.FieldId) &&
+        var evidence = context.Facts.Where(item => (item.FieldId is null || eligible.ContainsKey(item.FieldId)) &&
             MemoryAccessPolicy.CanProcess(item.Fact.Sensitivity, request.MaximumSensitivity, request.ProcessingMode,
                 request.AllowExternalProcessing)).ToDictionary(item => item.Fact.Id, StringComparer.Ordinal);
         AiResponse? response = null;
         var accepted = new List<GeneratedFieldValue>();
-        if (evidence.Count > 0)
+        if (eligible.Count > 0 && evidence.Count > 0)
         {
             const string instructions = """
                 承認済みテンプレートの入力項目を提案してください。JSONのみ返してください。

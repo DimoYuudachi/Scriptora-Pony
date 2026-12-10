@@ -3,7 +3,7 @@ using OjtAssistant.Core.Models.Templates;
 
 namespace OjtAssistant.Core.Models.Generation;
 
-public sealed record TemplateCurrentFact(string FieldId, GenerationFact Fact);
+public sealed record TemplateCurrentFact(string? FieldId, GenerationFact Fact);
 
 public sealed record TemplateMemoryReference(Guid Id, string FieldId, TemplateMemoryUse Use,
     string Content, DateTimeOffset ApprovedAt, DateTimeOffset? ExpiresAt, int Revision);

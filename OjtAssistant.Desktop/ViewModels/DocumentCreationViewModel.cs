@@ -39,7 +39,9 @@ public sealed partial class DocumentCreationViewModel
         try
         {
             var snapshot = await _memoryStore.LoadAsync(_scope);
-            var latest = snapshot?.Entries.Where(entry => entry.TemplateRegistrationId is null)
+            var latest = snapshot?.Entries.Where(entry => _workflow is TemplateCreationWorkflow template
+                    ? entry.TemplateRegistrationId == template.Selection.TemplateId && entry.DocumentId == template.Selection.DocumentId
+                    : entry.TemplateRegistrationId is null)
                 .Max(entry => (DateTimeOffset?)entry.UpdatedAt);
             message = latest.HasValue ? UiText.Format("Memory.LastSave", latest.Value.ToLocalTime())
                 : UiText.Get("Memory.NoSave");
@@ -52,7 +54,11 @@ public sealed partial class DocumentCreationViewModel
         if (revision == memoryReadRevision) LastMemorySave = message;
     }
 
-    public string WeekLabel => UiText.Format("Week.Formatted", TargetDate);
+    public bool IsTemplate => _workflow is TemplateCreationWorkflow;
+    public bool IsWeekly => !IsTemplate;
+    public IReadOnlyList<TemplateInputQuestion> Questions { get; } = [];
+    public string InputLabel => UiText.Get(IsTemplate ? "Template.Input" : "Work.Label");
+    public string WeekLabel => IsTemplate ? TargetSheetName : UiText.Format("Week.Formatted", TargetDate);
 
     public string TargetSheetName { get; }
 
@@ -90,6 +96,18 @@ public sealed partial class DocumentCreationViewModel
         string targetSheetName)
     {
         _workflow = workflow;
+        if (workflow is TemplateCreationWorkflow template)
+        {
+            Questions = TemplateInputQuestion.From(template.Version);
+            foreach (var question in Questions)
+                question.PropertyChanged += (_, _) =>
+                {
+                    OnPropertyChanged(nameof(CanStartGeneration));
+                    GenerateCommand.NotifyCanExecuteChanged();
+                    if (_completedCheckpoint is null) _draft = null;
+                    ExportCommand.NotifyCanExecuteChanged();
+                };
+        }
         _memoryStore = memoryStore;
         Activity = new GenerationActivity(preferences);
         _settings = settings;
@@ -108,12 +126,12 @@ public sealed partial class DocumentCreationViewModel
     /// 入力された作業内容から文書を生成する
     /// </summary>
     private static readonly HashSet<string> PromptHeadings = [UiText.Get("Message.038"), UiText.Get("Message.039"), UiText.Get("Message.040")];
-    private string[] WorkLines() => WorkContent.Split(["\r\n", "\n"],
+    private string[] WorkLines() => IsTemplate ? (string.IsNullOrWhiteSpace(WorkContent) ? [] : [WorkContent]) : WorkContent.Split(["\r\n", "\n"],
         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Where(line => !PromptHeadings.Contains(line)).ToArray();
     public bool IsWorkContentEmpty => string.IsNullOrWhiteSpace(WorkContent);
-    public string InputHint => WorkLines().Length == 0 ? UiText.Get("Message.041") : "";
-    public bool CanStartGeneration => !IsBusy && WorkLines().Length > 0;
+    public string InputHint => !IsTemplate && WorkLines().Length == 0 ? UiText.Get("Message.041") : "";
+    public bool CanStartGeneration => !IsBusy && WorkLines().Length > 0 && Questions.All(item => item.Answer is not null);
     private bool CanGenerate() => CanStartGeneration;
 
     [RelayCommand]
@@ -158,12 +176,15 @@ public sealed partial class DocumentCreationViewModel
         UsedMemoryDates = string.Empty;
         _draft = null;
         _completedCheckpoint = null;
+        CanRetryLearning = false;
         GeneratedFields.Clear();
         OutputFilePath = string.Empty;
         Activity.Start();
 
         try
         {
+            if (_workflow is TemplateCreationWorkflow template)
+                template.ConfirmedInputs = Questions.ToDictionary(item => item.Id, item => item.Answer!.Value);
             var draft = await _workflow.GenerateAsync(_scope, _sourceFilePath, TargetSheetName,
                 DateOnly.FromDateTime(TargetDate), WorkLines(), AdditionalInstructions, _settings.GetProcessingMode(),
                 Activity.Synchronizing, Activity.Generating, token);
@@ -184,17 +205,26 @@ public sealed partial class DocumentCreationViewModel
                     Name = definition.Name,
                     Position = definition.Range.Start,
                     IsHistoricalDraft = !generated.HasEvidence,
-                    Reason = generated.Reason ?? "",
+                    Reason = IsTemplate ? string.Join(Environment.NewLine, draft.TemplateContext!.Facts
+                        .Where(item => generated.EvidenceIds.Contains(item.Fact.Id)).Select(item => item.Fact.Content)
+                        .Append(generated.Reason).Where(text => !string.IsNullOrWhiteSpace(text))) : generated.Reason ?? "",
                     Value = generated.Value
                 });
             }
+            if (IsTemplate)
+            {
+                var generatedIdsForTemplate = GeneratedFields.Select(field => field.FieldId).ToHashSet();
+                foreach (var field in definitions.Values.Where(field => !generatedIdsForTemplate.Contains(field.Id)))
+                    GeneratedFields.Add(new EditableFieldViewModel { FieldId = field.Id, Name = field.Name, Position = field.Range.Start });
+            }
             _draft = draft;
-            UsedMemoryDates = draft.UsedMemoryDates.Count == 0 ? UiText.Get("Memory.Unused")
+            UsedMemoryDates = IsTemplate ? "" : draft.UsedMemoryDates.Count == 0 ? UiText.Get("Memory.Unused")
                 : UiText.Format("Memory.UsedDates", string.Join("、", draft.UsedMemoryDates.Select(date => date.ToString("yyyy/MM/dd"))));
             var generatedIds = draft.Generation.Fields.Select(field => field.FieldId).ToHashSet();
-            var omitted = definitions.Values.Count(field => field.AllowHistoricalDraft && !generatedIds.Contains(field.Id));
+            var omitted = IsTemplate ? definitions.Count - draft.Generation.Fields.Count :
+                definitions.Values.Count(field => field.AllowHistoricalDraft && !generatedIds.Contains(field.Id));
             var summary = omitted > 0
-                ? UiText.Format("Result.Partial", GeneratedFields.Count + omitted, omitted)
+                ? UiText.Format("Result.Partial", IsTemplate ? definitions.Count : GeneratedFields.Count + omitted, omitted)
                 : UiText.Format("Result.Succeeded", GeneratedFields.Count);
             Activity.Finish(omitted > 0 || GeneratedFields.Count == 0
                     ? GenerationState.PartiallySucceeded : GenerationState.Succeeded,
@@ -313,15 +343,28 @@ public sealed partial class DocumentCreationViewModel
                     StringSplitOptions.TrimEntries);
 
             await _workflow.LearnExportAsync(checkpoint, instructions);
+            CanRetryLearning = false;
             StatusMessage =
-                UiText.Get("Message.053");
+                UiText.Get(IsTemplate ? "Template.Saved" : "Message.053");
         }
         catch (Exception exception)
         {
             MemoryDiagnostics.RecordExportFailure(exception, _settings.UseChatGpt);
+            CanRetryLearning = IsTemplate;
             StatusMessage = UiText.Format("Memory.SaveFailed",
                 UiError.Message(exception, "Memory.SaveFailedDetails", chatGpt: _settings.UseChatGpt));
         }
         await RefreshMemorySaveAsync();
+    }
+
+    [ObservableProperty] private bool canRetryLearning;
+
+    [RelayCommand]
+    private async Task RetryLearningAsync()
+    {
+        if (!CanRetryLearning || IsBusy || _completedCheckpoint is null) return;
+        IsBusy = true;
+        try { await LearnMemoryAsync(_completedCheckpoint); }
+        finally { IsBusy = false; }
     }
 }

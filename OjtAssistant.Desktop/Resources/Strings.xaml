@@ -146,4 +146,23 @@
     <sys:String x:Key="Memory.UnknownSave">学習履歴の保存状況を確認できませんでした。</sys:String>
     <sys:String x:Key="Memory.UsedDates">今回の生成に使用した履歴の保存日：{0}</sys:String>
     <sys:String x:Key="Memory.Unused">今回の生成に使用した履歴：なし</sys:String>
+    <sys:String x:Key="Template.Input">今回の記入内容</sys:String>
+    <sys:String x:Key="Template.SelectTarget">作成対象シートを選択してください。</sys:String>
+    <sys:String x:Key="Template.Review">記入項目の確認</sys:String>
+    <sys:String x:Key="Template.Select">テンプレートを選択してください。</sys:String>
+    <sys:String x:Key="Template.Saved">学習結果を保存しました。</sys:String>
+    <sys:String x:Key="Template.Mode">汎用テンプレート</sys:String>
+    <sys:String x:Key="Template.Target">作成対象シート</sys:String>
+    <sys:String x:Key="Template.References">参照シート</sys:String>
+    <sys:String x:Key="Template.New">新しいテンプレート</sys:String>
+    <sys:String x:Key="Template.Range">セル範囲</sys:String>
+    <sys:String x:Key="Template.Type">データ型</sys:String>
+    <sys:String x:Key="Template.Condition">{0}の記入条件（{1}）</sys:String>
+    <sys:String x:Key="Template.HasValue">あり</sys:String>
+    <sys:String x:Key="Template.NoValue">該当なし</sys:String>
+    <sys:String x:Key="Template.AddField">項目を追加</sys:String>
+    <sys:String x:Key="Template.Required">必須</sys:String>
+    <sys:String x:Key="Template.Edit">{0}（記入項目の確認）</sys:String>
+    <sys:String x:Key="Template.RemoveField">項目を除外</sys:String>
+    <sys:String x:Key="Template.ConditionSource">ほかの項目の記入条件に使用されています。</sys:String>
 </ResourceDictionary>

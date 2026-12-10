@@ -88,6 +88,85 @@ public sealed class TemplateWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task WholeMemoGeneratesWithoutAFieldAssignmentAndLearnsTheEditedValueOnce()
+    {
+        var source = Fixture("expense.xlsx");
+        const string sheet = "申請";
+        var registration = await ApproveTemplateAsync(source, sheet, [Field("memo", FieldDataType.Text, AddressRange("B2"))]);
+        var id = Assert.Single(registration.Version.Definition.GetAllFields()).Id;
+        var provider = new Provider { Reply = payload =>
+        {
+            var fact = Assert.Single(payload.GetProperty("CurrentFacts").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, fact.GetProperty("FieldId").ValueKind);
+            Assert.Equal("First line\nSecond line", fact.GetProperty("Content").GetString());
+            return JsonSerializer.Serialize(new { fields = new[] { new { fieldId = id, value = "Suggested", evidenceIds = Array.Empty<string>() } } });
+        }};
+        var workflow = Workflow(provider);
+        var draft = await workflow.GenerateAsync(Selection(source, sheet, registration), Input("en-US",
+            new TemplateCurrentFact(null, new GenerationFact { Id = "memo", Content = "First line\nSecond line" })));
+        Assert.Equal("Suggested", Assert.Single(draft.Generation.Fields).Value);
+        var approved = await workflow.ApproveAsync(Scope, draft.Id, 1, [new(id, "Edited")]);
+        await workflow.PublishAsync(Scope, draft.Id, approved.Revision, Path.Combine(_root, "memo.xlsx"));
+        var learner = new TemplateExportMemoryLearner(Store, Checkpoints, () => new AiMemoryExtractor(provider,
+            new MemoryCandidateValidator(), MemoryProcessingMode.Local));
+        var failed = new TemplateExportMemoryLearner(Store, Checkpoints, () => throw new IOException("Unavailable"));
+        var publishedHash = Hash(Path.Combine(_root, "memo.xlsx"));
+        await Assert.ThrowsAsync<IOException>(() => failed.LearnAsync(Scope, draft.Id));
+        var learned = await learner.LearnAsync(Scope, draft.Id);
+        Assert.Contains(learned.Entries, entry => entry.Evidence == "Edited");
+        Assert.Equal(learned.Version, (await learner.LearnAsync(Scope, draft.Id)).Version);
+        Assert.Equal(publishedHash, Hash(Path.Combine(_root, "memo.xlsx")));
+    }
+
+    [Theory]
+    [InlineData("ojt.xlsx", "OJT_261207", "D2", "D2")]
+    [InlineData("daily.xlsx", "本日", "B3", "B3")]
+    [InlineData("goals.xlsx", "当期", "B4", "C5")]
+    [InlineData("test.xlsx", "今回", "C5", "C5")]
+    [InlineData("expense.xlsx", "申請", "B3", "B3")]
+    public async Task CreationWorkflowPublishesOnlyEditedCellAndLearnsOnce(string file, string sheet, string from, string to)
+    {
+        var source = Fixture(file);
+        var sourceHash = Hash(source);
+        var registration = await ApproveTemplateAsync(source, sheet, [Field("entry", FieldDataType.Text, AddressRange(from, to))]);
+        var field = Assert.Single(registration.Version.Definition.GetAllFields());
+        var provider = new Provider { Reply = _ => """{"fields":[]}""" };
+        var selection = Selection(source, sheet, registration);
+        var learner = new TemplateExportMemoryLearner(Store, Checkpoints,
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()));
+        var workflow = new TemplateCreationWorkflow(selection, registration.Version, Workflow(provider), learner);
+        var draft = await workflow.GenerateAsync(Scope, source, sheet, default, ["今回の内容"], "",
+            MemoryProcessingMode.Local, () => { }, () => { }, default);
+        Assert.NotNull(draft);
+        Assert.Empty(draft.Generation.Fields);
+        var output = Path.Combine(_root, "final.xlsx");
+        var checkpoint = await workflow.ExportAsync(draft, [new ApprovedFieldValue
+            { FieldId = field.Id, Position = field.Range.Start, Value = "Final edit" }], output, path => Assert.True(File.Exists(path)));
+        await workflow.LearnExportAsync(checkpoint, []);
+        await workflow.LearnExportAsync(checkpoint, []);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(sourceHash, Hash(source));
+        using var original = new XLWorkbook(source);
+        using var written = new XLWorkbook(output);
+        Assert.Equal("Final edit", written.Worksheet(sheet).Cell(from).GetString());
+        foreach (var originalSheet in original.Worksheets)
+        {
+            var resultSheet = written.Worksheet(originalSheet.Name);
+            var addresses = originalSheet.CellsUsed().Concat(resultSheet.CellsUsed()).Select(cell => cell.Address.ToString())
+                .Distinct().ToArray();
+            foreach (var address in addresses)
+            {
+                var cell = originalSheet.Cell(address!);
+                if (originalSheet.Name == sheet && cell.Address.RowNumber == field.Range.Start.Row &&
+                    cell.Address.ColumnNumber == field.Range.Start.Column) continue;
+                var result = resultSheet.Cell(address!);
+                Assert.Equal(cell.FormulaA1, result.FormulaA1);
+                if (!cell.HasFormula) Assert.Equal(cell.Value, result.Value);
+            }
+        }
+    }
+
+    [Fact]
     public async Task NativeDateBooleanAndPrecisionRespectCultureAndFormat()
     {
         var source = NewTypedFixture();

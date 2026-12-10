@@ -111,8 +111,8 @@ public sealed partial class MainWindowViewModel
     /// <summary>
     /// 文書作成画面を開く
     /// </summary>
-    [RelayCommand(CanExecute = nameof(CanOpenDocumentCreation))]
-    private void OpenDocumentCreation()
+    [RelayCommand(CanExecute = nameof(CanOpenDocumentCreation), IncludeCancelCommand = true)]
+    private async Task OpenDocumentCreationAsync(CancellationToken token)
     {
         if (IsBusy)
         {
@@ -141,8 +141,17 @@ public sealed partial class MainWindowViewModel
         {
             GenerationMessage = string.Empty;
             NeedsAiConnection = false;
+            IDocumentCreationWorkflow? workflow;
+            if (IsTemplateMode)
+            {
+                IsBusy = true;
+                try { workflow = await PrepareTemplateAsync(token); }
+                finally { IsBusy = false; }
+                if (workflow is null) return;
+            }
+            else workflow = _serviceProvider.GetRequiredService<IDocumentCreationWorkflow>();
             var viewModel = new DocumentCreationViewModel(
-                _serviceProvider.GetRequiredService<IDocumentCreationWorkflow>(),
+                workflow,
                 _serviceProvider.GetRequiredService<IMemoryStore>(),
                 _serviceProvider.GetRequiredService<UiPreferences>(),
                 _aiSettings,
@@ -157,6 +166,10 @@ public sealed partial class MainWindowViewModel
             using var backdrop = new ModalBackdrop(System.Windows.Application.Current.MainWindow);
             window.ShowDialog();
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            GenerationMessage = UiText.Get("Message.044");
+        }
         catch (Exception exception)
         {
             GenerationMessage = UiError.Message(exception, "Error.OpenDocument");
@@ -166,7 +179,7 @@ public sealed partial class MainWindowViewModel
     /// <summary>
     /// Excelファイルを選択する
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSelectFile))]
     private async Task SelectFileAsync()
     {
         var dialog = new OpenFileDialog
@@ -214,9 +227,9 @@ public sealed partial class MainWindowViewModel
             Document = result;
             FileLoadedSuccessfully = true;
 
-            Sheets = result.Sheets.Where(sheet => !sheet.IsHidden && WeeklyReportLearner.IsWeeklySheet(sheet.Name)).ToArray();
-
-            SelectedSheet = Sheets.OrderBy(sheet => sheet.Name, StringComparer.Ordinal).LastOrDefault();
+            var useTemplate = !result.Sheets.Any(sheet => !sheet.IsHidden && WeeklyReportLearner.IsWeeklySheet(sheet.Name));
+            if (IsTemplateMode == useTemplate) RefreshSheetChoices();
+            else IsTemplateMode = useTemplate;
             StatusMessage =
                 UiText.Format("File.Loaded", Sheets.Count);
 
@@ -251,17 +264,28 @@ public sealed partial class MainWindowViewModel
         NeedsAiConnection = false;
     }
 
-    private bool CanOpenDocumentCreation() => IsAiReady && IsWeekReady;
+    private bool CanOpenDocumentCreation() => IsAiReady && IsWeekReady && (!IsTemplateMode || SelectedCandidate is not null && !IsMatching);
 
-    partial void OnSelectedSheetChanged(DocumentSheet? value) => RefreshRequirements();
+    partial void OnSelectedSheetChanged(DocumentSheet? value)
+    {
+        References = IsTemplateMode && value is not null
+            ? Sheets.Where(sheet => sheet != value).Select(sheet => new ReferenceChoice(sheet.Name)).ToArray() : [];
+        foreach (var choice in References)
+            choice.PropertyChanged += (_, _) => RefreshCandidates(false);
+        RefreshCandidates(true);
+        RefreshRequirements();
+    }
 
     private bool CanClear()
     {
         return !IsBusy && Document is not null;
     }
 
+    private bool CanSelectFile() => !IsBusy;
+
     partial void OnIsBusyChanged(bool value)
     {
+        SelectFileCommand.NotifyCanExecuteChanged();
         ClearCommand.NotifyCanExecuteChanged();
         RefreshRequirements();
     }

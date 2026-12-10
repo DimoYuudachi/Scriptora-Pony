@@ -1,3 +1,6 @@
+using OjtAssistant.Application.Services.Templates;
+using OjtAssistant.Core.Models.Templates;
+using OjtAssistant.Core.Models.Documents;
 using OjtAssistant.Application.Services.Workflow;
 using OjtAssistant.Infrastructure.Storage;
 using System.IO;
@@ -239,6 +242,7 @@ internal static class Program
             config.Close(); main.Close();
             Console.WriteLine("PASS: status read-only, checklist removed, latest week selected, settings capped, fixed one-row footer, embedded font");
 
+            await CheckTemplateReviewAsync(root, settings, prefs);
             var workflow = new Workflow();
             var storageOptions = new MemoryStorageOptions { RootDirectory = root };
             var checkpoints = new JsonWorkflowCheckpointStore(Path.Combine(root, "workflow"));
@@ -279,6 +283,138 @@ internal static class Program
         }
         finally { Directory.Delete(root, true); }
     }
+    private static async Task CheckTemplateReviewAsync(string root, AiSettings settings, UiPreferences preferences)
+    {
+        var options = new MemoryStorageOptions { RootDirectory = root };
+        var analyzer = new FixtureAnalyzer();
+        var cache = new CachedTemplateAnalysisService(new JsonTemplateAnalysisCache(options), () => analyzer);
+        var service = new TemplateLearningService(cache, new JsonTemplateRegistry(options));
+        var registrations = new ServiceCollection();
+        typeof(MainWindowViewModel).Assembly.GetType("OjtAssistant.Desktop.Configuration.ServiceRegistration")!
+            .GetMethod("AddApplicationServices")!.Invoke(null, [registrations]);
+        registrations.AddSingleton(options).AddSingleton(service).AddSingleton(settings).AddSingleton(preferences);
+        registrations.AddSingleton<IWorkflowCheckpointStore>(new JsonWorkflowCheckpointStore(Path.Combine(root, "checkpoints")));
+        using var services = registrations.BuildServiceProvider();
+        var vm = new MainWindowViewModel(new ClosedXmlSpreadsheetReader(), services, settings);
+        var owner = new OjtAssistant.Desktop.MainWindow(vm, services.GetRequiredService<AiSettingsViewModel>(), preferences);
+        System.Windows.Application.Current.MainWindow = owner;
+        owner.Show();
+        var load = typeof(MainWindowViewModel).GetMethod("LoadFileAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        foreach (var (file, target, row, column, endRow, endColumn) in new[]
+        {
+            ("ojt.xlsx", "OJT_261207", 2, 4, 2, 4), ("daily.xlsx", "本日", 3, 2, 3, 2),
+            ("goals.xlsx", "当期", 4, 2, 5, 3), ("test.xlsx", "今回", 5, 3, 5, 3),
+            ("expense.xlsx", "申請", 3, 2, 3, 2)
+        })
+        {
+            var path = Path.Combine(Directory.GetCurrentDirectory(), "docs/experiments/phase0/samples", file);
+            var selectedName = target;
+            if (file == "daily.xlsx")
+            {
+                var copy = Path.Combine(root, new string('a', 92) + ".xlsx");
+                using var workbook = new ClosedXML.Excel.XLWorkbook(path);
+                selectedName = new string('日', 31);
+                workbook.Worksheet(target).Name = selectedName;
+                workbook.SaveAs(copy);
+                path = copy;
+            }
+            var range = new CellRange(new(row, column), new(endRow, endColumn));
+            analyzer.FieldRange = range;
+            var analysisCount = analyzer.Calls;
+            for (int visit = file == "goals.xlsx" ? -1 : 0; visit < 2; visit++)
+            {
+                await (Task)load.Invoke(vm, [path])!;
+                vm.IsTemplateMode = true;
+                vm.SelectedSheet = vm.Sheets.Single(sheet => sheet.Name == selectedName);
+                await Until(() => !vm.IsMatching);
+                if (visit == 0 && file == "daily.xlsx")
+                {
+                    vm.References.First().Selected = true;
+                    await Until(() => !vm.IsMatching);
+                }
+                if (visit == 1 && file == "daily.xlsx")
+                    Check(vm.References.Any(choice => choice.Selected), "Saved reference selection was lost");
+                Check(vm.OpenDocumentCreationCommand.CanExecute(null), "Next disabled for " + file + " " + vm.GenerationMessage);
+                int reviews = 0, pages = 0;
+                var deadline = DateTime.UtcNow.AddSeconds(8);
+                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+                var reviewed = new HashSet<Window>();
+                timer.Tick += (_, _) =>
+                {
+                    foreach (var window in System.Windows.Application.Current.Windows.OfType<Window>().ToArray())
+                    {
+                        if (window == owner || !window.IsVisible) continue;
+                        if (DateTime.UtcNow > deadline) { window.Close(); continue; }
+                        if (window is TemplateReviewWindow review && reviewed.Add(review))
+                        {
+                            reviews++;
+                            if (visit < 0) { review.Close(); continue; }
+                            Descendants<Button>(review).Single(button => button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
+                        if (window is DocumentCreationWindow page)
+                        {
+                            pages++;
+                            if (file == "daily.xlsx" && visit == 1)
+                            {
+                                var work = (TextBox)page.FindName("WorkInput");
+                                work.Focus();
+                                Check(work.MoveFocus(new System.Windows.Input.TraversalRequest(
+                                    System.Windows.Input.FocusNavigationDirection.Next)), "Keyboard cannot leave the memo");
+                            }
+                            page.Close();
+                        }
+                    }
+                };
+                timer.Start();
+                try { await vm.OpenDocumentCreationCommand.ExecuteAsync(null); }
+                finally { timer.Stop(); }
+                Check(!vm.IsBusy && reviews == (visit <= 0 ? 1 : 0) && pages == (visit < 0 ? 0 : 1) &&
+                    analyzer.Calls == analysisCount + 1,
+                    $"Unexpected review/creation/analysis count for {file}: {reviews}/{pages}/{analyzer.Calls - analysisCount}. {vm.GenerationMessage}");
+            }
+            if (file == "daily.xlsx")
+            {
+                var registered = vm.SelectedCandidate!.Candidate!.Registration.Version;
+                var field = registered.Definition.GetAllFields().Single();
+                var conditional = registered.PublishNext(registered.Definition, registered.StructureFingerprint,
+                    new Dictionary<string, FieldCondition> { [field.Id] = new("travel", false, "yes") },
+                    "reviewer", DateTimeOffset.UtcNow);
+                var adapter = new TemplateCreationWorkflow(new(registered.Scope, registered.TemplateId, path, path,
+                    selectedName, [], null), conditional, services.GetRequiredService<TemplateDocumentWorkflow>(),
+                    services.GetRequiredService<OjtAssistant.Application.Services.Memory.TemplateExportMemoryLearner>());
+                var creation = new DocumentCreationViewModel(adapter, services.GetRequiredService<IMemoryStore>(),
+                    preferences, settings, path, selectedName) { WorkContent = "出張した。" };
+                var question = creation.Questions.Single();
+                Check(!creation.CanStartGeneration, "External condition answered without confirmation");
+                question.Answer = question.Answers.Single(answer => answer.Value == "yes");
+                Check(creation.CanStartGeneration, "Answer did not enable generation");
+                vm.References.First(item => item.Selected).Selected = false;
+                await Until(() => !vm.IsMatching);
+                Check(vm.References.All(item => !item.Selected) && vm.SelectedCandidate is null, "Cleared references were restored");
+            }
+        }
+        owner.Close();
+        Console.WriteLine("PASS: five synthetic workbooks confirmed through WPF review and found again locally");
+    }
+
+    private sealed class FixtureAnalyzer : ITemplateAnalyzer
+    {
+        public CellRange FieldRange { get; set; } = new(new(1, 1), new(1, 1));
+        public int Calls { get; private set; }
+        public Task<TemplateDefinition> AnalyzeAsync(TemplateAnalysisRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new TemplateDefinition { Name = request.TargetSheetName, DocumentType = "test",
+                TargetSheetName = request.TargetSheetName, ReferenceSheetNames = request.ReferenceSheetNames,
+                Sections = [new TemplateSection { Name = "Section", Id = "section", Fields = [new TemplateField
+                {
+                    Name = "Item", Id = "field", Range = FieldRange, DataType = FieldDataType.Text,
+                    Evidence = request.ReferenceSheetNames.Select(sheet => new TemplateEvidenceReference(
+                        TemplateEvidenceKind.HistoricalLayout, sheet, FieldRange)).ToArray()
+                }] }] });
+        }
+    }
+
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T match) yield return match;

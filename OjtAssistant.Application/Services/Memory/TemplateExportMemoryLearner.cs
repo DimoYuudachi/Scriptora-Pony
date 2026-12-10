@@ -35,6 +35,8 @@ public sealed class TemplateExportMemoryLearner(IMemoryStore store, IWorkflowChe
         var excludedFacts = context.Facts.Where(fact => !MemoryAccessPolicy.CanProcess(fact.Fact.Sensitivity,
             context.MaximumSensitivity, context.ProcessingMode, context.AllowExternalProcessing)).ToArray();
         var excludedIds = excludedFacts.Select(item => item.Fact.Id).ToHashSet(StringComparer.Ordinal);
+        if (excludedFacts.Any(item => item.FieldId is null))
+            return snapshot;
         var excludedFields = excludedFacts.Select(item => item.FieldId).ToHashSet(StringComparer.Ordinal);
         var inputs = checkpoint.ApprovedFields.Where(field => !excludedFields.Contains(field.FieldId) &&
                 (field.EvidenceId is null || !excludedIds.Contains(field.EvidenceId)))

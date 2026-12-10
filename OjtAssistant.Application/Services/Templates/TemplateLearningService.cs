@@ -28,6 +28,8 @@ public sealed record TemplateBindingReview(
     string ConfirmedBy,
     DateTimeOffset ConfirmedAt);
 
+public sealed record TemplateCandidate(TemplateRegistration Registration, TemplateWorkbookBinding? ReusableBinding);
+
 public sealed class TemplateLearningService(CachedTemplateAnalysisService analysis, ITemplateRegistry registry)
 {
     private readonly TemplateAnalysisOptions _options = new();
@@ -55,6 +57,37 @@ public sealed class TemplateLearningService(CachedTemplateAnalysisService analys
         if (saved is null)
             return null;
 
+        var binding = FindReusableBinding(request, target, history, saved);
+        return binding is null ? null : saved with { Bindings = [binding] };
+    }
+
+    public async Task<IReadOnlyList<TemplateCandidate>> FindCandidatesAsync(TemplateLearningRequest request,
+        CancellationToken cancellationToken = default, bool useSavedReferences = false)
+    {
+        var (target, history) = SelectSheets(request);
+        var candidates = new List<TemplateCandidate>();
+        await foreach (var saved in registry.ReadLatestAsync(request.Scope, cancellationToken))
+        {
+            var references = history;
+            var prior = saved.Bindings.SingleOrDefault(binding =>
+                binding.DocumentId == request.DocumentId && binding.Target.SheetName == target.Name);
+            if (useSavedReferences && prior is not null)
+                references = request.Analysis.Document.Sheets.Where(sheet => !sheet.IsHidden &&
+                    prior.History.Any(reference => reference.SheetName == sheet.Name)).ToArray();
+            var reusable = FindReusableBinding(request with { Period = request.Period ?? prior?.Period }, target, references, saved);
+            if (reusable is not null || saved.Bindings.Any(binding => binding.DocumentId == request.DocumentId ||
+                ConfirmedTemplateBinding.MatchesCurrentSheet(target, binding.Target with { SheetName = target.Name },
+                    historical: false)))
+                candidates.Add(new(saved, reusable));
+        }
+        return candidates.OrderByDescending(item => item.ReusableBinding is not null)
+            .ThenBy(item => item.Registration.Version.Definition.Name, StringComparer.Ordinal)
+            .ThenBy(item => item.Registration.Version.TemplateId).ToArray();
+    }
+
+    private static TemplateWorkbookBinding? FindReusableBinding(TemplateLearningRequest request, DocumentSheet target,
+        DocumentSheet[] history, TemplateRegistration saved)
+    {
         var binding = saved.Bindings.SingleOrDefault(item => item.DocumentId == request.DocumentId &&
             item.Target.SheetName == target.Name);
         if (binding is null || binding.Period != request.Period ||
@@ -67,7 +100,7 @@ public sealed class TemplateLearningService(CachedTemplateAnalysisService analys
                 binding.History.Single(item => item.SheetName == sheet.Name), historical: true)))
             return null;
 
-        return saved with { Bindings = [binding] };
+        return binding;
     }
 
     public async Task<IReadOnlyDictionary<string, FieldFillFrequency>?> ReadHistoricalFrequencyAsync(

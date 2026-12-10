@@ -5,6 +5,9 @@ namespace OjtAssistant.Core.Interfaces;
 
 public interface ITemplateRegistry
 {
+    IAsyncEnumerable<TemplateRegistration> ReadLatestAsync(MemoryScope scope,
+        CancellationToken cancellationToken = default);
+
     Task<TemplateRegistration?> LoadAsync(MemoryScope scope, Guid templateId, int? version = null,
         CancellationToken cancellationToken = default);
 

@@ -32,14 +32,36 @@
         </Border>
         <Border Style="{StaticResource CardStyle}">
             <StackPanel>
+                <CheckBox Content="{StaticResource Template.Mode}" IsChecked="{Binding IsTemplateMode}" IsEnabled="{Binding IsFileReady}" Margin="0,0,0,8"/>
+                <StackPanel Visibility="{Binding IsWeeklyMode, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <TextBlock Text="{StaticResource Week.Label}" FontWeight="SemiBold" Margin="0,0,0,10"/>
                 <ComboBox x:Name="WeekSelector" ItemsSource="{Binding Sheets}" SelectedItem="{Binding SelectedSheet}" IsEnabled="{Binding IsFileReady}">
                     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource WeekName}}"/></DataTemplate></ComboBox.ItemTemplate>
                 </ComboBox>
                 <TextBlock Text="{Binding SelectedSheet.Name, StringFormat={StaticResource Week.SheetName}}" Foreground="{StaticResource SecondaryTextBrush}" FontSize="12" Margin="0,8,0,0"/>
+                </StackPanel>
+                <StackPanel Visibility="{Binding IsTemplateMode, Converter={StaticResource BooleanToVisibilityConverter}}" IsEnabled="{Binding IsFileReady}">
+                    <TextBlock Text="{StaticResource Template.Target}" FontWeight="SemiBold"/>
+                    <ComboBox ItemsSource="{Binding Sheets}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedSheet}"/>
+                    <Expander Header="{StaticResource Template.References}">
+                        <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto"><ItemsControl ItemsSource="{Binding References}">
+                            <ItemsControl.ItemTemplate><DataTemplate><CheckBox Content="{Binding Name}" IsChecked="{Binding Selected}"/></DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl></ScrollViewer>
+                    </Expander>
+                    <ComboBox ItemsSource="{Binding Candidates}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedCandidate}"/>
+                </StackPanel>
             </StackPanel>
         </Border>
         <StackPanel HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="{StaticResource Action.Cancel}" Command="{Binding OpenDocumentCreationCancelCommand}">
+                <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsBusy}" Value="True"/>
+                        <Condition Binding="{Binding OpenDocumentCreationCommand.IsRunning}" Value="True"/>
+                    </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers>
+                </Style></Button.Style>
+            </Button>
             <Button Content="{StaticResource Generate.Document}" Command="{Binding OpenDocumentCreationCommand}" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
         </StackPanel>
         <TextBlock Text="{Binding GenerationMessage}" Foreground="{StaticResource Brush.TextSub}" TextWrapping="Wrap" Margin="0,10,0,0" Style="{StaticResource OptionalTextStyle}"/>

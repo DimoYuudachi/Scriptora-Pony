@@ -64,6 +64,24 @@ public sealed class TemplateLearningTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalCandidatesKeepStructureRecommendationsSeparateFromConfirmedBindings()
+    {
+        var request = Request(Document());
+        var service = Service();
+        var definition = Definition(request, Field(Entry));
+        var conditions = new Dictionary<string, FieldCondition>();
+        await service.ApproveAsync(request, definition, conditions, Review(request, Entry));
+        Assert.NotNull(Assert.Single(await service.FindCandidatesAsync(request)).ReusableBinding);
+        var copy = request with { DocumentId = "another-document" };
+        Assert.Null(Assert.Single(await service.FindCandidatesAsync(copy)).ReusableBinding);
+        Assert.Empty(await service.FindCandidatesAsync(request with { Scope = new("another-owner", "test") }));
+        await service.ApproveAsync(request, definition, conditions, Review(request, Entry));
+        var ambiguous = await service.FindCandidatesAsync(request);
+        Assert.Equal(2, ambiguous.Count);
+        Assert.All(ambiguous, candidate => Assert.NotNull(candidate.ReusableBinding));
+    }
+
+    [Fact]
     public async Task StructuralAnalysisRedactsHistoryAndInvalidatesCacheOnlyWhenInputsChange()
     {
         var request = Request(Document(historyText: "SYNTHETIC_PAST_EVENT"));

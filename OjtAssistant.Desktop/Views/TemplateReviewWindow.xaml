@@ -1,0 +1,35 @@
+<Window x:Class="OjtAssistant.Desktop.Views.TemplateReviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{StaticResource Template.Review}" Width="690" Height="490" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap"/>
+            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                <Button Content="{StaticResource Template.RemoveField}" Click="RemoveField"/>
+                <Button Content="{StaticResource Template.AddField}" Click="AddField"/>
+                <Button Content="{StaticResource Action.Cancel}" IsCancel="True"/>
+                <Button Content="{StaticResource Generate.Document}" IsDefault="True" Click="Approve" Margin="8,0,0,0"/>
+            </StackPanel>
+        </StackPanel>
+        <Grid><Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DataGrid x:Name="Fields" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="{StaticResource Result.Item}" Binding="{Binding Name}" Width="*"/>
+                    <DataGridTextColumn Header="{StaticResource Template.Range}" Binding="{Binding Address}" Width="*"/>
+                    <DataGridComboBoxColumn x:Name="Types" Header="{StaticResource Template.Type}" SelectedItemBinding="{Binding Type}" Width="*"/>
+                    <DataGridCheckBoxColumn Header="{StaticResource Template.Required}" Binding="{Binding Required}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+            <Expander Grid.Row="1" x:Name="HistoryExpander" Header="{StaticResource Template.References}">
+                <DataGrid x:Name="History" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" MaxHeight="160">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{StaticResource Template.References}" Binding="{Binding Sheet}" IsReadOnly="True" Width="*"/>
+                        <DataGridTextColumn Header="{StaticResource Result.Item}" Binding="{Binding Name}" IsReadOnly="True" Width="*"/>
+                        <DataGridTextColumn Header="{StaticResource Template.Range}" Binding="{Binding Address}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Expander>
+        </Grid>
+    </DockPanel>
+</Window>
