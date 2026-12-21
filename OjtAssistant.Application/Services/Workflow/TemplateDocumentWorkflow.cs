@@ -21,14 +21,21 @@ public sealed record TemplateDocumentInput(IReadOnlyList<TemplateCurrentFact> Fa
 
 public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents, ISpreadsheetReader reader,
     TemplateLearningService templates, TemplateMemoryAccessService memories, WorkflowRecoveryService recovery,
-    IWorkflowCheckpointStore checkpoints, IMemoryStore memoryStore)
+    IWorkflowCheckpointStore checkpoints, IMemoryStore memoryStore, TemplateHistoryMemoryService? history = null,
+    TemplateBatchMemoryReviewService? batchReview = null)
 {
     private readonly WorkflowPublisher _publisher = new(documents, recovery);
 
-    public async Task<WorkflowDraft> GenerateAsync(TemplateDocumentSelection selection, TemplateDocumentInput input,
+    public Task<WorkflowDraft> GenerateAsync(TemplateDocumentSelection selection, TemplateDocumentInput input,
+        CancellationToken cancellationToken = default) => GenerateAsync(selection, input, null, null, null, cancellationToken);
+
+    internal async Task<WorkflowDraft> GenerateAsync(TemplateDocumentSelection selection, TemplateDocumentInput input,
+        Action? synchronizing, Action? generating,
+        Func<IReadOnlyList<TemplatePendingReview>, CancellationToken, Task<IReadOnlyList<TemplateMemoryReviewChoice>>>? reviewHistory,
         CancellationToken cancellationToken = default)
     {
-        var (registration, sourceHash) = await LoadBindingAsync(selection, cancellationToken);
+        var (registration, learning) = await LoadBindingAsync(selection, cancellationToken);
+        var sourceHash = learning.ContentVersion;
         var version = registration.Version;
         var binding = registration.Bindings.Single();
         var definition = Project(version.Definition, binding);
@@ -39,7 +46,7 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
         foreach (var fact in input.Facts)
         {
             if (fact is null || fact.Fact is null || string.IsNullOrWhiteSpace(fact.Fact.Id) || !ids.Add(fact.Fact.Id) ||
-                (fact.FieldId is not null && !fields.ContainsKey(fact.FieldId)) || !Enum.IsDefined(fact.Fact.Sensitivity))
+                (fact.FieldId is not null && !fields.ContainsKey(fact.FieldId)))
                 throw new InvalidDataException("Current facts must be unique and refer to bound fields.");
             if (string.IsNullOrWhiteSpace(fact.Fact.Content))
                 continue;
@@ -53,9 +60,54 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
             facts.Add(fact with { Fact = fact.Fact with { Content = content } });
         }
 
+        if (history is not null && MemoryAccessPolicy.CanProcess(input.ProcessingMode, input.AllowExternalProcessing))
+        {
+            if (binding.History.Count > 0) synchronizing?.Invoke();
+            var authorized = learning with { Analysis = learning.Analysis with { AllowAiProcessing = true } };
+            var snapshot = await history.SynchronizeAsync(authorized,
+                selection.TemplateId, observerId: selection.DocumentId, completeWorkbook: true,
+                cancellationToken: cancellationToken, expectedMode: input.ProcessingMode);
+            var review = batchReview is not null && reviewHistory is not null
+                ? await batchReview.PrepareAsync(authorized, registration, cancellationToken) : null;
+            if (reviewHistory is not null)
+            {
+                var sourceSheets = snapshot.Analyses.Where(record =>
+                        record.SourceId.StartsWith(TemplateHistoryMemoryService.ObservationPrefix, StringComparison.Ordinal) &&
+                        record.DocumentId == selection.DocumentId && record.TemplateSource?.TemplateId == version.TemplateId &&
+                        selection.ReferenceSheets.Contains(record.TemplateSource.SheetName, StringComparer.Ordinal))
+                    .SelectMany(record => record.EntryIds.Select(id => (Id: id, record.TemplateSource!.SheetName)))
+                    .ToLookup(item => item.Id, item => item.SheetName);
+                var compatible = TemplateMemoryCompatibility.Fields(version);
+                var pending = snapshot.Entries.Where(entry => entry.Status == MemoryStatus.PendingReview &&
+                    entry.TemplateMemory is { } info && sourceSheets.Contains(entry.Id) && fields.ContainsKey(info.FieldId) &&
+                    compatible.GetValueOrDefault(info.FieldId) == info.CompatibilityHash)
+                    .Select(entry => new TemplatePendingReview(entry.Id, entry.Revision, fields[entry.TemplateMemory!.FieldId].Name,
+                        sourceSheets[entry.Id].Distinct(StringComparer.Ordinal).ToArray(), entry.Content, entry.Evidence,
+                        entry.TemplateMemory.Kind)).Concat(review?.Candidates ?? []).ToArray();
+                if (pending.Length > 0 || review?.HasRemovals == true)
+                {
+                    IReadOnlyList<TemplateMemoryReviewChoice> choices = pending.Length == 0 ? [] :
+                        await reviewHistory(pending, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var idsToReview = pending.Select(item => item.Id).ToHashSet();
+                    if (choices.Any(choice => !idsToReview.Contains(choice.EntryId)))
+                        throw new UnauthorizedAccessException("The memory review does not match the current selection.");
+                    if (choices.Count > 0 || review?.HasRemovals == true)
+                    {
+                        if (sourceHash != await DocumentWorkflowService.CalculateHashAsync(selection.SourcePath, cancellationToken))
+                            throw new InvalidDataException("The source file changed while reviewing the memories.");
+                        if (review is not null)
+                            await review.ApplyAsync(choices, cancellationToken);
+                        else
+                            await memories.ReviewAsync(selection.Scope, version.TemplateId, choices, cancellationToken);
+                    }
+                }
+            }
+        }
+        generating?.Invoke();
         var memory = await ReadMemoryAsync(version, selection.DocumentId, selection.Period, input.ProcessingMode,
             input.MaximumSensitivity, input.AllowExternalProcessing, facts, fields.Keys.ToHashSet(StringComparer.Ordinal),
-            cancellationToken);
+            binding.History.Select(sheet => sheet.SheetName).ToHashSet(StringComparer.Ordinal), cancellationToken);
         var context = new TemplateGenerationContext(version.TemplateId, version.Number, selection.DocumentId,
             BindingHash(binding), selection.Period, culture.Name, Array.AsReadOnly(binding.History.Select(sheet => sheet.SheetName).ToArray()),
             Array.AsReadOnly(version.Definition.GetAllFields().Where(field => field.IsRequired).Select(field => field.Id).ToArray()),
@@ -124,20 +176,20 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
         return checkpoint;
     }
 
-    private async Task ValidateBindingAsync(WorkflowDraft draft, CancellationToken token)
+    internal async Task ValidateBindingAsync(WorkflowDraft draft, CancellationToken token)
     {
         var context = draft.TemplateContext!;
         var selection = new TemplateDocumentSelection(draft.Scope, context.RegistrationId, context.DocumentId,
             draft.SourceFilePath, draft.Template.TargetSheetName, context.ReferenceSheets, context.Period);
-        var (current, hash) = await LoadBindingAsync(selection, token);
-        if (draft.SourceFileHash != hash || context.Version != current.Version.Number ||
+        var (current, learning) = await LoadBindingAsync(selection, token);
+        if (draft.SourceFileHash != learning.ContentVersion || context.Version != current.Version.Number ||
             context.BindingHash != BindingHash(current.Bindings.Single()) ||
             TemplateDraftReview.Hash(draft.Template) != TemplateDraftReview.Hash(Project(current.Version.Definition, current.Bindings.Single())))
             throw new InvalidDataException("The source file, template version or confirmed mapping has changed.");
 
     }
 
-    private async Task<(TemplateRegistration Registration, string Hash)> LoadBindingAsync(
+    private async Task<(TemplateRegistration Registration, TemplateLearningRequest Learning)> LoadBindingAsync(
         TemplateDocumentSelection selection, CancellationToken token)
     {
         var path = Path.GetFullPath(selection.SourcePath);
@@ -146,28 +198,30 @@ public sealed class TemplateDocumentWorkflow(IDocumentWorkflowService documents,
         if (hash != await DocumentWorkflowService.CalculateHashAsync(path, token))
             throw new InvalidDataException("The source file changed while reading its binding.");
 
-        var binding = await templates.TryReuseAsync(new TemplateLearningRequest(selection.Scope, selection.DocumentId, hash,
+        var learning = new TemplateLearningRequest(selection.Scope, selection.DocumentId, hash,
             new TemplateAnalysisRequest
             {
                 Document = document, TargetSheetName = selection.TargetSheet,
                 ReferenceSheetNames = selection.ReferenceSheets
-            }, selection.Period), selection.TemplateId, token);
+            }, selection.Period);
+        var binding = await templates.TryReuseAsync(learning, selection.TemplateId, token);
         if (binding is null || selection.ExpectedVersion is { } expected && expected != binding.Version.Number)
             throw new InvalidDataException("The current workbook has no reusable confirmed binding for the selected version.");
-        return (binding, hash);
+        return (binding, learning);
     }
 
     private Task<IReadOnlyList<TemplateMemoryReference>> ReadMemoryAsync(TemplateVersion version, string document,
         DateOnly? period, MemoryProcessingMode mode, MemorySensitivity sensitivity, bool external,
-        IReadOnlyList<TemplateCurrentFact> facts, IReadOnlySet<string> targetFields, CancellationToken token)
+        IReadOnlyList<TemplateCurrentFact> facts, IReadOnlySet<string> targetFields, IReadOnlySet<string> historySheets,
+        CancellationToken token)
     {
-        return !facts.Any(fact => MemoryAccessPolicy.CanProcess(fact.Fact.Sensitivity, sensitivity, mode, external))
+        return facts.Count == 0 || !MemoryAccessPolicy.CanProcess(mode, external)
             ? Task.FromResult<IReadOnlyList<TemplateMemoryReference>>([]) :
             memories.ReadForGenerationAsync(new MemoryContextRequest
             {
                 Scope = version.Scope, DocumentId = document, BeforeDate = period, TaskDescription = version.Definition.Name,
                 ProcessingMode = mode, MaximumSensitivity = sensitivity, AllowExternalProcessing = external
-            }, version, targetFields, token);
+            }, version, targetFields, historySheets, token);
     }
 
     private static string BindingHash(TemplateWorkbookBinding binding) => TemplateDraftReview.Hash(new

@@ -121,6 +121,34 @@ public sealed class SourceMemoryLearningService(IMemoryStore store, IMemoryExtra
             .ToDictionary(record => record.SourceId, StringComparer.Ordinal);
         var retained = snapshot.Analyses.Where(record => !removed.ContainsKey(record.SourceId)).ToList();
         var shared = retained.SelectMany(record => record.EntryIds).ToHashSet();
+        var retainedTemplateSources = retained.Where(record => record.TemplateSource is not null)
+            .SelectMany(record => record.EntryIds.Select(id => (Id: id, record.SourceId)))
+            .ToLookup(item => item.Id, item => item.SourceId);
+        Dictionary<Guid, MemoryEntry>? byId = null;
+        var preserved = new HashSet<Guid>();
+        var reconciled = updates.Select(update =>
+        {
+            var (record, candidates) = update;
+            if (record.TemplateSource is null || !removed.TryGetValue(record.SourceId, out var previous) ||
+                (previous.DependencyHash is not null && previous.DependencyHash != record.DependencyHash))
+                return update;
+
+            // Only an exact match from this source can retain a prior review or authorization.
+            byId ??= snapshot.Entries.ToDictionary(entry => entry.Id);
+            var reviewed = previous.EntryIds.Select(id => byId[id])
+                .Where(entry => entry.TemplateMemory is not null && entry.Status != MemoryStatus.Archived)
+                .GroupBy(TemplateSourceCandidateKey)
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.Single());
+            return (record, candidates.Select(candidate =>
+            {
+                if (candidate.TemplateMemory is null || !reviewed.TryGetValue(TemplateSourceCandidateKey(candidate), out var old))
+                    return candidate;
+                preserved.Add(old.Id);
+                return old;
+            }).ToArray());
+        }).ToArray();
+        shared.UnionWith(preserved);
         var discarded = removed.Values.SelectMany(record => record.EntryIds).Where(id => !shared.Contains(id)).ToHashSet();
         var referenced = snapshot.Checkpoints.SelectMany(checkpoint => checkpoint.RelatedMemoryIds).ToHashSet();
         var entries = snapshot.Entries.Where(entry => !discarded.Contains(entry.Id) || referenced.Contains(entry.Id))
@@ -128,14 +156,22 @@ public sealed class SourceMemoryLearningService(IMemoryStore store, IMemoryExtra
             {
                 Status = MemoryStatus.Archived,
                 TemplateMemory = entry.TemplateMemory is { } info ? info with { Grant = null } : null
-            } : entry).ToList();
+            } : entry.TemplateMemory is not null && entry.SourceReference is { } source &&
+                removed.ContainsKey(source) && !preserved.Contains(entry.Id) &&
+                retainedTemplateSources[entry.Id].FirstOrDefault() is { } replacement
+                ? entry with { SourceReference = replacement } : entry).ToList();
         var indexed = entries.Where(entry => shared.Contains(entry.Id)).GroupBy(MemoryKey)
             .ToDictionary(group => group.Key, group => group.First());
-        foreach (var (record, candidates) in updates)
+        foreach (var (record, candidates) in reconciled)
         {
             var ids = new HashSet<Guid>();
             foreach (var candidate in candidates)
             {
+                if (preserved.Contains(candidate.Id))
+                {
+                    ids.Add(candidate.Id);
+                    continue;
+                }
                 var key = MemoryKey(candidate);
                 if (!indexed.TryGetValue(key, out var known))
                 {
@@ -154,8 +190,12 @@ public sealed class SourceMemoryLearningService(IMemoryStore store, IMemoryExtra
         return snapshot with { Entries = entries.ToArray(), Analyses = retained.ToArray() };
     }
 
-    private static (Guid?, TemplateMemoryInfo?, MemorySensitivity?, string?, DateOnly?, MemoryCategory, MemoryStatus, string, string?) MemoryKey(MemoryEntry entry) =>
-        (entry.TemplateRegistrationId, entry.TemplateMemory, entry.TemplateRegistrationId is null ? null : entry.Sensitivity,
+    private static (TemplateMemoryKind, string, string, DateOnly?, string, string?) TemplateSourceCandidateKey(MemoryEntry entry) =>
+        (entry.TemplateMemory!.Kind, entry.TemplateMemory.FieldId, entry.TemplateMemory.CompatibilityHash,
+            entry.RecordDate, entry.Content, entry.Evidence);
+
+    private static (Guid?, TemplateMemoryInfo?, string?, DateOnly?, MemoryCategory, MemoryStatus, string, string?) MemoryKey(MemoryEntry entry) =>
+        (entry.TemplateRegistrationId, entry.TemplateMemory,
             entry.DocumentId, entry.RecordDate, entry.Category, entry.Status, entry.Content.Trim().Normalize(), entry.Evidence?.Trim().Normalize());
 
     public async Task<IAsyncDisposable?> AcquireAsync(MemoryScope scope, string sourceId, CancellationToken cancellationToken) =>

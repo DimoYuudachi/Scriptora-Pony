@@ -153,12 +153,6 @@ public sealed class HistoricalExampleExtractor
                     "記録日が指定されていません。");
             }
 
-            if (!Enum.IsDefined(source.Sensitivity))
-            {
-                throw new InvalidDataException(
-                    "機密区分が正しくありません。");
-            }
-
             if (!sourceKeys.Add(source.SheetName))
             {
                 throw new InvalidDataException(
@@ -221,12 +215,6 @@ public sealed class HistoricalExampleExtractor
         HistoricalExtractionRequest request)
     {
         if (source.RecordDate >= request.TargetDate)
-        {
-            return false;
-        }
-
-        if (source.Sensitivity ==
-            MemorySensitivity.Restricted)
         {
             return false;
         }

@@ -77,11 +77,17 @@ internal static class ServiceRegistration
         // テンプレート分析
         services.AddTransient<ITemplateAnalyzer, AiTemplateAnalyzer>();
         services.AddSingleton<ITemplateAnalysisCache, JsonTemplateAnalysisCache>();
+        services.AddSingleton<ITemplateLearningBatchStore, JsonTemplateLearningBatchStore>();
         services.AddSingleton<ITemplateRegistry, JsonTemplateRegistry>();
         services.AddTransient(provider => new CachedTemplateAnalysisService(
             provider.GetRequiredService<ITemplateAnalysisCache>(),
             () => provider.GetRequiredService<ITemplateAnalyzer>()));
         services.AddTransient<TemplateLearningService>();
+        services.AddTransient(provider => new TemplateHistoryBatchLearning(
+            provider.GetRequiredService<ITemplateLearningBatchStore>(),
+            (IMemoryAnalysisLock)provider.GetRequiredService<IMemoryStore>(),
+            () => provider.GetRequiredService<IAiProvider>()));
+        services.AddTransient<TemplateBatchMemoryReviewService>();
 
         // AI生成処理
         services.AddSingleton<GenerationPromptBuilder>();
@@ -115,7 +121,7 @@ internal static class ServiceRegistration
         services.AddTransient<IMemoryExtractor>(provider => provider.GetRequiredService<AiMemoryExtractor>());
         services.AddTransient(provider => new TemplateHistoryMemoryService(
             provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<TemplateLearningService>(),
-            () => provider.GetRequiredService<AiMemoryExtractor>()));
+            () => provider.GetRequiredService<AiMemoryExtractor>(), provider.GetRequiredService<ITemplateLearningBatchStore>()));
         services.AddSingleton<TemplateMemoryAccessService>();
         services.AddSingleton<TemplateMemoryMigrationService>();
 
@@ -127,6 +133,7 @@ internal static class ServiceRegistration
         services.AddTransient<WeeklyDocumentWorkflow>();
         services.AddTransient<IDocumentCreationWorkflow>(provider => provider.GetRequiredService<WeeklyDocumentWorkflow>());
         services.AddTransient<TemplateDocumentWorkflow>();
+        services.AddTransient<WorkbookPublisher>();
         services.AddTransient(provider => new TemplateExportMemoryLearner(
             provider.GetRequiredService<IMemoryStore>(), provider.GetRequiredService<IWorkflowCheckpointStore>(),
             () => provider.GetRequiredService<AiMemoryExtractor>()));

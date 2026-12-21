@@ -3,6 +3,8 @@ using OjtAssistant.Core.Models.Writing;
 
 namespace OjtAssistant.Core.Models.Workflow;
 
+public sealed record WorkbookPublication(Guid Id, IReadOnlyList<Guid> Members, string? ConnectionHash = null);
+
 /// <summary>
 /// 文書作成処理の復元用チェックポイント
 /// </summary>
@@ -21,6 +23,15 @@ public sealed record WorkflowCheckpoint
         get;
         init;
     } = Array.Empty<ApprovedFieldValue>();
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EmptyReviewConfirmed { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookPublication? Publication { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LearningFailed { get; init; }
 
     public bool IsCompleted { get; init; }
 

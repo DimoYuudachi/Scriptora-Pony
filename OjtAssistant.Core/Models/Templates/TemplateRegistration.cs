@@ -36,5 +36,5 @@ public sealed record TemplateRegistration(
 {
     public IEnumerable<TemplateFieldEvidence> GetEvidence() => Version.Definition.GetAllFields()
         .SelectMany(field => (field.Evidence ?? []).Select(reference => new TemplateFieldEvidence(field.Id,
-            reference.Kind, ApprovalDocumentId, reference.SheetName, reference.Range, ApprovalContentVersion)));
+            reference.Kind, ApprovalDocumentId, reference.SheetName, reference.Range, ApprovalContentVersion, reference.ShapeId)));
 }

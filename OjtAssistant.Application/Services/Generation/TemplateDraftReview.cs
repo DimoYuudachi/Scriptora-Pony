@@ -72,7 +72,7 @@ internal static class TemplateDraftReview
 
         if (!publishing)
             return;
-        if (approved.Count == 0 || approved.Any(item => Applies(context, item.FieldId, values) != true) ||
+        if (approved.Any(item => Applies(context, item.FieldId, values) != true) ||
             context.RequiredFields.Any(field => Applies(context, field, values) != false &&
                 (Applies(context, field, values) is null || !values.ContainsKey(field))))
             throw new InvalidDataException("A required field or condition is not confirmed.");
@@ -81,8 +81,30 @@ internal static class TemplateDraftReview
     internal static string Hash<T>(T value) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
-    private static string DraftStamp(WorkflowDraft draft) =>
-        Hash(new { draft.Id, draft.Scope, draft.SourceFileHash, Context = draft.TemplateContext, draft.Template });
+    private static string DraftStamp(WorkflowDraft draft)
+    {
+        // Keep the Phase 5 byte representation for approvals persisted without a format marker.
+        if (draft.TemplateApprovalVersion is null)
+            return Hash(new { draft.Id, draft.Scope, draft.SourceFileHash, Context = draft.TemplateContext, draft.Template });
+        if (draft.TemplateApprovalVersion != WorkflowDraft.CurrentTemplateApprovalVersion)
+            throw new InvalidDataException("The template approval format is unsupported.");
+        var context = draft.TemplateContext!;
+        return Hash(new
+        {
+            draft.TemplateApprovalVersion, draft.Id, draft.Scope, draft.SourceFileHash,
+            Context = new
+            {
+                context.RegistrationId, context.Version, context.DocumentId, context.BindingHash, context.Period,
+                context.InputCulture, context.ReferenceSheets, context.RequiredFields, context.Conditions, context.ConfirmedInputs,
+                Facts = context.Facts.Select(item => new
+                {
+                    item.FieldId, Fact = new { item.Fact.Id, item.Fact.Content }
+                }),
+                context.Memory, context.ProcessingMode, context.AllowExternalProcessing
+            },
+            draft.Template
+        });
+    }
 
     private static string Fingerprint(string stamp, TemplateField field, string value, string? evidenceId) =>
         Hash(new { Stamp = stamp, field.Id, Evidence = evidenceId, Value = value });

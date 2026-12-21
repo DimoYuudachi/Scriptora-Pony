@@ -8,6 +8,8 @@ public sealed record MemoryAnalysisRecord
     public required string AnalyzerVersion { get; init; }
     public string? DocumentId { get; init; }
     public string? InputHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DependencyHash { get; init; }
     public DateOnly? RecordDate { get; init; }
     public int Revision { get; init; } = 1;
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;

@@ -22,7 +22,7 @@ using OjtAssistant.Infrastructure.Storage.Templates;
 
 namespace OjtAssistant.Tests.Workflow;
 
-public sealed class TemplateWorkflowTests : IDisposable
+public sealed partial class TemplateWorkflowTests : IDisposable
 {
     private static readonly MemoryScope Scope = new("workflow-user", "test");
     private static readonly CellPosition Label = new(1, 1);
@@ -85,6 +85,61 @@ public sealed class TemplateWorkflowTests : IDisposable
             writtenSheet.Cell(item.Address.RowNumber, item.Address.ColumnNumber).FormulaA1));
         Assert.Equal(originalSheet.Cell("A1").GetString(), writtenSheet.Cell("A1").GetString());
         Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task ExplicitEmptyOptionalReviewPublishesByteIdenticalCopyAndRecovers()
+    {
+        var source = NewTypedFixture();
+        var registration = await ApproveTemplateAsync(source, "Target", [Field("n", FieldDataType.Number, AddressRange("B4"))]);
+        var workflow = Workflow(new Provider());
+        var draft = await workflow.GenerateAsync(Selection(source, "Target", registration), Input("en-US"));
+        var path = Path.Combine(_root, "empty.xlsx");
+        await Assert.ThrowsAsync<InvalidDataException>(() => workflow.PublishAsync(Scope, draft.Id, 1, path));
+        Assert.False(File.Exists(path));
+        var reviewed = await workflow.ApproveAsync(Scope, draft.Id, 1, []);
+        var published = await workflow.PublishAsync(Scope, draft.Id, reviewed.Revision, path);
+        Assert.True(published.IsCompleted);
+        Assert.True(published.EmptyReviewConfirmed);
+        Assert.Equal(Hash(source), Hash(path));
+        Assert.True((await Workflow(new Provider()).ResumeAsync(Scope, draft.Id)).IsCompleted);
+    }
+
+    [Fact]
+    public async Task DrawingTextIsReadableAndSurvivesCellPublication()
+    {
+        var source = NewTypedFixture();
+        using (var package = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(source, true))
+        {
+            var sheet = package.WorkbookPart!.WorksheetParts.Single();
+            var drawing = sheet.AddNewPart<DocumentFormat.OpenXml.Packaging.DrawingsPart>();
+            using var xml = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("""
+                <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+                          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="120000" cy="120000"/>
+                    <xdr:sp><xdr:nvSpPr><xdr:cNvPr id="7" name="Example"/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr>
+                    <xdr:spPr/><xdr:txBody><a:bodyPr/><a:lstStyle/>
+                    <a:p><a:r><a:t>One</a:t></a:r><a:r><a:t> two</a:t></a:r></a:p>
+                    <a:p><a:r><a:t>Three</a:t></a:r></a:p></xdr:txBody></xdr:sp><xdr:clientData/>
+                  </xdr:absoluteAnchor>
+                </xdr:wsDr>
+                """));
+            drawing.FeedData(xml);
+            sheet.Worksheet.Append(new DocumentFormat.OpenXml.Spreadsheet.Drawing { Id = sheet.GetIdOfPart(drawing) });
+        }
+        var reader = new ClosedXmlSpreadsheetReader();
+        var before = Assert.Single(reader.Read(source).Sheets.Single().DrawingTexts);
+        Assert.Equal(new SheetDrawingText(7, "Example", "One two\nThree"), before);
+        var initialHash = Hash(source);
+        var registration = await ApproveTemplateAsync(source, "Target", [Field("n", FieldDataType.Number, AddressRange("B4"))]);
+        var field = registration.Version.Definition.GetAllFields().Single();
+        var workflow = Workflow(new Provider());
+        var draft = await workflow.GenerateAsync(Selection(source, "Target", registration), Input("en-US", Fact(field.Id, "n", "3")));
+        var review = await workflow.ApproveAsync(Scope, draft.Id, 1, [new(field.Id, "3")]);
+        var output = Path.Combine(_root, "drawing.xlsx");
+        await workflow.PublishAsync(Scope, draft.Id, review.Revision, output);
+        Assert.Equal(before, Assert.Single(reader.Read(output).Sheets.Single().DrawingTexts));
+        Assert.Equal(initialHash, Hash(source));
     }
 
     [Fact]
@@ -396,6 +451,41 @@ public sealed class TemplateWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task LegacyPartialExportLearnsOnlyOmittedFieldOnceWithoutReplacingPriorReview()
+    {
+        var source = Fixture("expense.xlsx");
+        const string sheet = "申請";
+        var registration = await ApproveTemplateAsync(source, sheet, [
+            Field("memo", FieldDataType.Text, AddressRange("B2")),
+            Field("quantity", FieldDataType.Number, AddressRange("B3"))]);
+        var fields = registration.Version.Definition.GetAllFields().ToDictionary(field => field.Name, field => field.Id);
+        var provider = new Provider();
+        var workflow = Workflow(provider);
+        var draft = await workflow.GenerateAsync(Selection(source, sheet, registration), Input("en-US",
+            Fact(fields["memo"], "m", "existing"), new TemplateCurrentFact(fields["quantity"],
+                new GenerationFact { Id = "q", Content = "7", Sensitivity = MemorySensitivity.Restricted })));
+        var approved = await workflow.ApproveAsync(Scope, draft.Id, 1, [new(fields["memo"], "existing"), new(fields["quantity"], "8")]);
+        await workflow.PublishAsync(Scope, draft.Id, approved.Revision, Path.Combine(_root, "legacy.xlsx"));
+        var learner = new TemplateExportMemoryLearner(Store, Checkpoints,
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()));
+        var initial = await learner.LearnAsync(Scope, draft.Id);
+        var kept = initial.Entries.Single(entry => entry.Evidence == "existing");
+        var reviewed = await Access.ReviewAsync(Scope, registration.Version.TemplateId, kept.Id, kept.Revision, false);
+        var rejected = reviewed.Entries.Single(entry => entry.Id == kept.Id);
+        var legacy = reviewed.Analyses.Single() with { EntryIds = [kept.Id], InputHash = null, AnalyzerVersion = "template-memory-v1" };
+        await Store.SaveAsync(reviewed with { Entries = [rejected], Analyses = [legacy] }, reviewed.Version, "Legacy partial");
+        int calls = provider.Calls;
+        var repaired = await learner.LearnAsync(Scope, draft.Id);
+        Assert.Equal(calls + 1, provider.Calls);
+        Assert.DoesNotContain("existing", provider.Payload);
+        Assert.Equal(2, Assert.Single(repaired.Analyses).EntryIds.Count);
+        Assert.Equal(MemoryStatus.Rejected, repaired.Entries.Single(entry => entry.Id == kept.Id).Status);
+        Assert.Equal("8", repaired.Entries.Single(entry => entry.Status == MemoryStatus.PendingReview).Evidence);
+        Assert.Equal(repaired.Version, (await learner.LearnAsync(Scope, draft.Id)).Version);
+        Assert.Equal(calls + 1, provider.Calls);
+    }
+
+    [Fact]
     public async Task StagedPublicationRecoversWithFreshServicesAndLearningCommitsOnlyOnce()
     {
         var source = Fixture("expense.xlsx");
@@ -446,6 +536,297 @@ public sealed class TemplateWorkflowTests : IDisposable
         var entry = copied.Entries.Single(item => item.TemplateRegistrationId == id);
         var reviewed = await Access.ReviewAsync(Scope, id, entry.Id, entry.Revision, true, TemplateMemoryUse.WritingStyle);
         return reviewed.Entries.Single(item => item.Id == entry.Id);
+    }
+
+    [Fact]
+    public async Task OldApprovalStampStillPublishesWithoutResigning()
+    {
+        string source = NewTypedFixture();
+        var registration = await ApproveTemplateAsync(source, "Target", [Field("quantity", FieldDataType.Number, AddressRange("B4"))]);
+        var field = Assert.Single(registration.Version.Definition.GetAllFields());
+        var workflow = Workflow(new Provider());
+        var draft = await workflow.GenerateAsync(Selection(source, "Target", registration),
+            Input("en-US", Fact(field.Id, "fact", "7")));
+        Assert.Equal(2, draft.TemplateApprovalVersion);
+
+        var old = draft with { Id = Guid.NewGuid(), TemplateApprovalVersion = null };
+        string HashObject<T>(T item) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(item)));
+        var oldStamp = HashObject(new { old.Id, old.Scope, old.SourceFileHash, Context = old.TemplateContext, old.Template });
+        var approvedValue = new ApprovedFieldValue
+        {
+            FieldId = field.Id, Position = field.Range.Start, Value = "7",
+            ApprovalFingerprint = HashObject(new { Stamp = oldStamp, field.Id, Evidence = (string?)null, Value = "7" })
+        };
+        await Recovery.SaveDraftAsync(old);
+        var approved = await Recovery.SaveReviewAsync(Scope, old.Id, 1, [approvedValue]);
+        var destination = Path.Combine(_root, "legacy-approved.xlsx");
+        var published = await workflow.PublishAsync(Scope, old.Id, approved.Revision, destination);
+        Assert.True(published.IsCompleted);
+        Assert.Equal(approvedValue.ApprovalFingerprint, Assert.Single(published.ApprovedFields).ApprovalFingerprint);
+    }
+
+    [Fact]
+    public async Task NormalCreationReviewsPendingHistoryOnceAndUsesApprovedMemoryImmediately()
+    {
+        const string target = "Target", history = "Earlier", fieldId = "entry";
+        string source = NewTypedFixture();
+        using (var book = new XLWorkbook(source))
+        {
+            var worksheet = book.AddWorksheet(history);
+            worksheet.Cell("A1").SetValue("Fixed");
+            worksheet.Cell("B3").SetValue("Raw previous event");
+            worksheet.Cell("C3").SetValue("Unmapped note");
+            worksheet.Cell("D3").SetValue("Unmapped note");
+            book.Save();
+        }
+        var document = new ClosedXmlSpreadsheetReader().Read(source);
+        var range = AddressRange("B3");
+        var analysis = new TemplateAnalysisRequest { Document = document, TargetSheetName = target,
+            ReferenceSheetNames = [history] };
+        var definition = new TemplateDefinition
+        {
+            Name = "Template", TargetSheetName = target, ReferenceSheetNames = [history],
+            Sections = [new() { Id = "entries", Name = "Entries", Fields = [Field(fieldId, FieldDataType.Text, range)] }]
+        };
+        TemplateSheetMapping Mapping(string sheet) => new(document.Sheets.Single(item => item.Name == sheet).UsedRange!,
+            [Label], new Dictionary<string, FieldBinding> { [fieldId] = new(FieldBindingState.Bound, range) });
+        var learning = Learning();
+        var registration = await learning.ApproveAsync(new(Scope, "book", Hash(source), analysis), definition,
+            new Dictionary<string, FieldCondition>(), new TemplateBindingReview(Mapping(target),
+                new Dictionary<string, TemplateSheetMapping> { [history] = Mapping(history) }, "tester", DateTimeOffset.UtcNow));
+        var provider = new Provider { CandidateKind = "WritingStyle", Reply = _ => """{"fields":[]}""" };
+        AiMemoryExtractor Extractor() => new(provider, new MemoryCandidateValidator());
+        var synchronizer = new TemplateHistoryMemoryService(Store, learning, Extractor, new JsonTemplateLearningBatchStore(Options));
+        var batchProvider = new BatchProvider();
+        var batchReview = new TemplateBatchMemoryReviewService(Store, Registry,
+            new TemplateHistoryBatchLearning(new JsonTemplateLearningBatchStore(Options), Store, () => batchProvider));
+        var documents = new TemplateDocumentWorkflow(Documents(provider), new ClosedXmlSpreadsheetReader(), learning, Access,
+            Recovery, Checkpoints, Store, synchronizer, batchReview);
+        var selection = Selection(source, target, registration) with { ReferenceSheets = [history] };
+        var adapter = new TemplateCreationWorkflow(selection, registration.Version, documents, new(Store, Checkpoints, Extractor));
+        int reviewCalls = 0;
+        adapter.ReviewHistoryAsync = (pending, _) =>
+        {
+            reviewCalls++;
+            Assert.Equal(2, pending.Count);
+            var item = pending.Single(review => review.FieldChoices is null);
+            Assert.Equal(history, Assert.Single(item.SheetNames));
+            var unmapped = pending.Single(review => review.FieldChoices is not null);
+            Assert.Equal("Unmapped note", unmapped.Evidence);
+            Assert.Equal(2, unmapped.SheetNames.Count);
+            Assert.NotNull(unmapped.SuggestedFieldId);
+            return Task.FromResult<IReadOnlyList<TemplateMemoryReviewChoice>>([
+                new(item.Id, item.Revision, true, TemplateMemoryUse.WritingStyle),
+                new(unmapped.Id, unmapped.Revision, true, TemplateMemoryUse.FieldRule, FieldId: unmapped.SuggestedFieldId)
+            ]);
+        };
+        async Task<WorkflowDraft> GenerateAsync() => (await adapter.GenerateAsync(Scope, source, target, default,
+            ["This period's fact"], "", MemoryProcessingMode.Local, () => { }, () => { }, default))!;
+        var approve = adapter.ReviewHistoryAsync;
+        var firstReview = true;
+        adapter.ReviewHistoryAsync = async (pending, ct) =>
+        {
+            var choices = await approve(pending, ct);
+            if (!firstReview) return choices;
+            firstReview = false;
+            return [choices[0] with { ExpectedRevision = -1 }, choices[1]];
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(GenerateAsync);
+        Assert.DoesNotContain((await Store.LoadAsync(Scope))!.Analyses,
+            record => record.AnalyzerVersion == "template-history-batch-v1");
+        Assert.Equal(2, (await GenerateAsync()).TemplateContext!.Memory.Count);
+        Assert.DoesNotContain("Raw previous event", provider.Payload);
+        Assert.DoesNotContain("Unmapped note", provider.Payload);
+        Assert.Equal(2, (await GenerateAsync()).TemplateContext!.Memory.Count);
+        Assert.Equal(2, reviewCalls);
+        Assert.Equal(3, provider.Calls);
+        Assert.Equal(1, batchProvider.Calls);
+        var publishedEntries = (await Store.LoadAsync(Scope))!.Analyses
+            .Where(record => record.AnalyzerVersion == "template-history-batch-v1").ToArray();
+        Assert.Equal(2, publishedEntries.Length);
+        Assert.Equal(Assert.Single(publishedEntries[0].EntryIds), Assert.Single(publishedEntries[1].EntryIds));
+
+        using (var edited = new XLWorkbook(source))
+        {
+            edited.Worksheet(history).Cell("C3").SetValue("Updated note");
+            edited.Save();
+        }
+        adapter.ReviewHistoryAsync = (pending, _) =>
+        {
+            var changed = Assert.Single(pending);
+            Assert.Equal("Updated note", changed.Evidence);
+            Assert.True(changed.NeedsComparison);
+            return Task.FromResult<IReadOnlyList<TemplateMemoryReviewChoice>>([]);
+        };
+        Assert.Equal(2, (await GenerateAsync()).TemplateContext!.Memory.Count);
+        using (var edited = new XLWorkbook(source))
+        {
+            edited.Worksheet(history).Cell("D3").SetValue("Updated note");
+            edited.Save();
+        }
+        var before = (await Store.LoadAsync(Scope))!.Version;
+
+        adapter.ReviewHistoryAsync = (_, _) => throw new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(GenerateAsync);
+        Assert.Equal(before, (await Store.LoadAsync(Scope))!.Version);
+        adapter.ReviewHistoryAsync = (_, _) => throw new IOException("Interrupted during review");
+        await Assert.ThrowsAsync<IOException>(GenerateAsync);
+        Assert.Equal(before, (await Store.LoadAsync(Scope))!.Version);
+        adapter.ReviewHistoryAsync = (pending, _) =>
+        {
+            Assert.False(Assert.Single(pending).NeedsComparison);
+            return Task.FromResult<IReadOnlyList<TemplateMemoryReviewChoice>>([]);
+        };
+        Assert.Equal(TemplateMemoryUse.WritingStyle, Assert.Single((await GenerateAsync()).TemplateContext!.Memory).Use);
+        Assert.Equal(3, batchProvider.Calls);
+        Assert.DoesNotContain((await Store.LoadAsync(Scope))!.Entries, item => item.Evidence == "Unmapped note");
+    }
+
+    [Fact]
+    public async Task LargeWorkbookFlowsFromSplitAnalysisThroughReviewGenerationAndPublication()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "large.xlsx");
+        string[] history = ["First", "Second", "Third", "Last"];
+        string tail = new string('長', 4001) + "末尾";
+        using (var book = new XLWorkbook())
+        {
+            var target = book.AddWorksheet("Target");
+            for (int row = 1; row <= 3001; row++)
+            {
+                target.Cell(row, 1).Value = $"label-{row}";
+                target.Range(row, 3, row, 4).Merge();
+                target.Cell(row, 3).Value = $"group-{row}";
+            }
+            target.Range("B2:B502").Style.Fill.BackgroundColor = XLColor.LightYellow;
+            foreach (var name in history)
+            {
+                var sheet = book.AddWorksheet(name);
+                sheet.Cell("A1").Value = "Label";
+                sheet.Cell("B2").Value = "history-" + name;
+                sheet.Cell("C502").Value = name == "Last" ? tail : "end-" + name;
+            }
+            book.SaveAs(path);
+        }
+        string original = Hash(path);
+        var reader = new ClosedXmlSpreadsheetReader();
+        var request = new TemplateLearningRequest(Scope, "book", original, new TemplateAnalysisRequest
+        {
+            Document = reader.Read(path), TargetSheetName = "Target", ReferenceSheetNames = history, AllowAiProcessing = true
+        });
+        var analyzer = new LargeAnalyzer();
+        var templates = new TemplateLearningService(new(new JsonTemplateAnalysisCache(Options), () => analyzer), Registry);
+        var proposal = await templates.AnalyzeAsync(request);
+        Assert.True(analyzer.Calls > 1);
+        Assert.True((await templates.AnalyzeAsync(request)).FromCache);
+        var fields = proposal.Definition.GetAllFields().ToArray();
+        Assert.Equal(Enumerable.Range(2, 501), fields.Select(field => field.Range.Start.Row).Order());
+        TemplateSheetMapping Map(string name) => new(request.Analysis.Document.Sheets.Single(sheet => sheet.Name == name).UsedRange!,
+            [Label], fields.ToDictionary(field => field.Id, field => new FieldBinding(FieldBindingState.Bound, field.Range)));
+        var registration = await templates.ApproveAsync(request, proposal.Definition, new Dictionary<string, FieldCondition>(),
+            new(Map("Target"), history.ToDictionary(name => name, Map), "tester", DateTimeOffset.UtcNow));
+        var selection = Selection(path, "Target", registration) with { ReferenceSheets = history };
+        string first = registration.Version.Definition.GetAllFields().Single(f => f.Range.Start.Row == 2).Id;
+        string last = registration.Version.Definition.GetAllFields().Single(f => f.Range.Start.Row == 502).Id;
+        var provider = new Provider();
+        var mapped = new Provider();
+        var other = new LargeHistoryProvider();
+        var cache = new JsonTemplateLearningBatchStore(Options);
+        TemplateDocumentWorkflow Open() => new(Documents(provider), reader, Learning(), Access, Recovery, Checkpoints, Store,
+            new(Store, Learning(), () => new(mapped, new MemoryCandidateValidator()), cache),
+            new(Store, Registry, new(cache, Store, () => other)));
+        int reviews = 0;
+        Task<WorkflowDraft> GenerateAsync() => Open().GenerateAsync(selection, Input("en-US",
+            Fact(first, "first", "Opening"), Fact(last, "fact", "Current")),
+            null, null, (pending, _) =>
+            {
+                reviews++;
+                Assert.Equal(35, pending.Count);
+                Assert.Equal(31, pending.Count(item => item.Evidence == "長末尾"));
+                return Task.FromResult<IReadOnlyList<TemplateMemoryReviewChoice>>(pending.Select(item =>
+                    new TemplateMemoryReviewChoice(item.Id, item.Revision, true, null,
+                        FieldId: item.FieldChoices is null ? null : last)).ToArray());
+            }, default);
+        await GenerateAsync();
+        var draft = await GenerateAsync();
+        Assert.Equal(1, reviews);
+        Assert.Equal(4, mapped.Calls);
+        Assert.Equal(4, provider.Calls);
+        Assert.Equal(2, draft.Generation.Fields.Count);
+        Assert.Equal(10, other.Seen.Count);
+        Assert.Equal(tail, string.Concat(other.Seen.Where(item => item.Sheet == "Last" && item.Row == 502)
+            .OrderBy(item => item.Offset).Select(item => item.Text)));
+        Assert.Equal(35, (await Store.LoadAsync(Scope))!.Entries.Count);
+        Assert.Empty(draft.TemplateContext!.Memory);
+        var approved = await Open().ApproveAsync(Scope, draft.Id, 1,
+            [new(first, "first", "Opening"), new(last, "fact", "Current")]);
+        string output = Path.Combine(_root, "output.xlsx");
+        await Open().PublishAsync(Scope, draft.Id, approved.Revision, output);
+        Assert.Equal(original, Hash(path));
+        using var saved = new XLWorkbook(output);
+        Assert.Equal("Opening", saved.Worksheet("Target").Cell("B2").GetString());
+        Assert.Equal("Current", saved.Worksheet("Target").Cell("B502").GetString());
+        Assert.Equal(3001, saved.Worksheet("Target").MergedRanges.Count);
+        Assert.Equal(tail, saved.Worksheet("Last").Cell("C502").GetString());
+    }
+
+    private sealed class LargeAnalyzer : ITemplateAnalyzer
+    {
+        public int Calls { get; private set; }
+        public Task<TemplateDefinition> AnalyzeAsync(TemplateAnalysisRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            var area = request.Document.Sheets.Single(sheet => sheet.Name == "Target").UsedRange!;
+            var fields = Enumerable.Range(2, 501).Where(row => area.Contains(new(row, 2)))
+                .Select(row => Field($"row-{row}", FieldDataType.Text, new(new(row, 2), new(row, 2)))).ToArray();
+            return Task.FromResult(new TemplateDefinition
+            {
+                Name = "Large", TargetSheetName = "Target", ReferenceSheetNames = request.ReferenceSheetNames,
+                Sections = fields.Length == 0 ? [] : [new() { Id = "section", Name = "Section", Fields = fields }]
+            });
+        }
+    }
+
+    private sealed class LargeHistoryProvider : IAiProvider
+    {
+        public List<(string Sheet, int Row, int Offset, string Text)> Seen { get; } = [];
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
+        {
+            using var json = JsonDocument.Parse(request.Messages[^1].Content);
+            var suggestions = new List<object>();
+            foreach (var source in json.RootElement.GetProperty("sources").EnumerateArray())
+            {
+                var text = source.GetProperty("text").GetString()!;
+                Seen.Add((source.GetProperty("sheetName").GetString()!,
+                    source.GetProperty("range").GetProperty("start").GetProperty("row").GetInt32(),
+                    source.GetProperty("offset").GetInt32(), text));
+                if (text == "長末尾")
+                    suggestions.AddRange(Enumerable.Range(1, 31).Select(i => new { sourceId = source.GetProperty("id"),
+                        kind = "HistoricalEvent", title = $"item-{i}", content = $"past-{i}" }));
+            }
+            return Task.FromResult(new AiResponse { Content = JsonSerializer.Serialize(new { suggestions }) });
+        }
+    }
+
+    private sealed class BatchProvider : IAiProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            using var json = JsonDocument.Parse(request.Messages[^1].Content);
+            var sources = json.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+            Assert.DoesNotContain(sources, source => source.GetProperty("text").GetString() == "Raw previous event");
+            var field = json.RootElement.GetProperty("fields").EnumerateArray().Single().GetProperty("id");
+            var notes = sources.Where(source => source.GetProperty("range").GetProperty("start").GetProperty("column")
+                .GetInt32() >= 3).ToArray();
+            return Task.FromResult(new AiResponse { Content = JsonSerializer.Serialize(new
+            {
+                suggestions = notes.Select(note => new { sourceId = note.GetProperty("id"), kind = "FieldRule",
+                    title = Calls == 1 ? "Rule" : "Units", content = Calls == 1 ? "Use kg" : "Never use kg", suggestedFieldId = field })
+            }) });
+        }
     }
 
     private TemplateDocumentWorkflow Workflow(Provider provider) =>
@@ -500,6 +881,121 @@ public sealed class TemplateWorkflowTests : IDisposable
         return destination;
     }
 
+    private async Task<List<SheetReview>> WeeklyReviewsAsync(int count)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "weeks.xlsx");
+        using (var book = new XLWorkbook(Path.Combine(AppContext.BaseDirectory, "TestData", "OjtSample.xlsx")))
+        {
+            book.Worksheet("OJT_261130").CopyTo("OJT_261207");
+            if (count == 3) book.Worksheet("OJT_261130").CopyTo("OJT_261214");
+            book.SaveAs(path);
+        }
+        var position = new CellPosition(18, 7);
+        var generator = new WorkflowTestFactory.StubContentGenerator
+        {
+            Handler = request => WorkflowTestFactory.CreateGeneration(request) with
+            {
+                Fields = [new GeneratedFieldValue
+                {
+                    FieldId = request.Template.GetAllFields().Single(field => field.Range.Start == position).Id,
+                    Value = request.Facts.Single().Content, EvidenceIds = ["fact-1"]
+                }]
+            }
+        };
+        var weekly = new WeeklyDocumentWorkflow(
+            new DocumentWorkflowService(generator, new SpreadsheetWritePlanner(), new ClosedXmlSpreadsheetWriter(), Recovery),
+            new ClosedXmlSpreadsheetReader(), new JsonTemplateAnalysisCache(Options), Recovery, Checkpoints);
+        var reviews = new List<SheetReview>();
+        foreach (var date in Enumerable.Range(0, count).Select(i => new DateOnly(2026, 11, 30).AddDays(i * 7)))
+        {
+            var draft = await weekly.GenerateAsync(Scope, path, $"OJT_{date:yyMMdd}", date,
+                [$"作業記録 {date:MMdd}"], "", MemoryProcessingMode.Local, () => { }, () => { }, default);
+            var field = Assert.Single(draft!.Generation.Fields);
+            reviews.Add(new(draft, [new ApprovedFieldValue { FieldId = field.FieldId, Position = position, Value = field.Value }]));
+        }
+        return reviews;
+    }
+
+    [Fact]
+    public async Task MultipleWeeklySheetsUseSeparateMemosAndOneFile()
+    {
+        var reviews = await WeeklyReviewsAsync(2);
+        var path = reviews[0].Draft.SourceFilePath;
+        var hash = Hash(path);
+        var publisher = new WorkbookPublisher(Recovery, Workflow(new Provider()), Store,
+            new SpreadsheetWritePlanner(), new ClosedXmlSpreadsheetWriter());
+        var output = Path.Combine(_root, "weekly-combined.xlsx");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            publisher.PublishAsync(reviews, output, _ => Assert.Fail(), new CancellationToken(true)));
+        Assert.False(File.Exists(output));
+        var completed = await publisher.PublishAsync(reviews, output, _ => { });
+        Assert.All(completed, checkpoint => Assert.True(checkpoint.IsCompleted));
+        Assert.Equal(hash, Hash(path));
+        using var result = new XLWorkbook(output);
+        Assert.Equal("作業記録 1130", result.Worksheet("OJT_261130").Cell("G18").GetString());
+        Assert.Equal("作業記録 1207", result.Worksheet("OJT_261207").Cell("G18").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MultipleSheetsShareOnePublicationButKeepIndependentReviews(bool interrupt)
+    {
+        var source = NewTypedFixture();
+        using (var book = new XLWorkbook(source))
+        {
+            book.Worksheet("Target").CopyTo("Second");
+            book.AddWorksheet("Other").Cell("B4").Value = "unchanged";
+            book.Save();
+        }
+        var hash = Hash(source);
+        var workflow = Workflow(new Provider());
+        var sheets = new List<SheetReview>();
+        foreach (var name in new[] { "Target", "Second" })
+        {
+            var registration = await ApproveTemplateAsync(source, name,
+                [Field("quantity", FieldDataType.Number, AddressRange("B4"), required: true)]);
+            var id = Assert.Single(registration.Version.Definition.GetAllFields()).Id;
+            var value = name == "Target" ? "17" : "23";
+            var draft = await workflow.GenerateAsync(Selection(source, name, registration),
+                Input("en-US", Fact(id, "fact", value)));
+            sheets.Add(new(draft, TemplateDraftReview.Approve(draft, [new(id, value)])));
+        }
+        var publisher = new WorkbookPublisher(Recovery, workflow, Store, new SpreadsheetWritePlanner(), new ClosedXmlSpreadsheetWriter());
+        var path = Path.Combine(_root, "combined.xlsx");
+        await Assert.ThrowsAsync<InvalidDataException>(() => publisher.PublishAsync(
+            [sheets[0], sheets[1] with { Fields = [] }], path, _ => Assert.Fail()));
+        Assert.False(File.Exists(path));
+        if (interrupt)
+            await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(sheets, path, _ => throw new IOException("MS-05")));
+        var digest = interrupt ? Hash(path) : null;
+        string? published = null;
+        var completed = await publisher.PublishAsync(sheets, path, file => published = file);
+        if (interrupt) Assert.Equal(digest, Hash(path));
+        else Assert.Equal(path, published);
+        var provider = new Provider();
+        var learner = new TemplateExportMemoryLearner(Store, Checkpoints,
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()));
+        Task Learn(WorkflowCheckpoint c) => learner.LearnAsync(Scope, c.Draft.Id);
+        var mode = completed[0].Draft.TemplateContext!.ProcessingMode;
+        await publisher.LearnAsync(completed[0], mode, Learn);
+        var restarted = Publisher();
+        await restarted.RecoverAsync(Scope, source, c => restarted.LearnAsync(c, mode, Learn, automatic: true));
+        Assert.Equal(2, provider.Calls);
+        var version = (await Store.LoadAsync(Scope))!.Version;
+        await restarted.RecoverAsync(Scope, source, c => restarted.LearnAsync(c, mode, Learn, automatic: true));
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(version, (await Store.LoadAsync(Scope))!.Version);
+        Assert.Equal(2, completed.Count);
+        Assert.All(completed, item => { Assert.True(item.IsCompleted); Assert.Equal(path, item.OutputFilePath); });
+        Assert.Equal(hash, Hash(source));
+        using var result = new XLWorkbook(path);
+        Assert.Equal(17, result.Worksheet("Target").Cell("B4").GetDouble());
+        Assert.Equal(23, result.Worksheet("Second").Cell("B4").GetDouble());
+        Assert.Equal("unchanged", result.Worksheet("Other").Cell("B4").GetString());
+    }
+
     private string NewTypedFixture()
     {
         Directory.CreateDirectory(_root);
@@ -531,6 +1027,7 @@ public sealed class TemplateWorkflowTests : IDisposable
         public int Calls { get; private set; }
         public string? Payload { get; private set; }
         public Func<JsonElement, string>? Reply { get; init; }
+        public string CandidateKind { get; init; } = "HistoricalEvent";
 
         public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
         {
@@ -543,7 +1040,7 @@ public sealed class TemplateWorkflowTests : IDisposable
                 content = JsonSerializer.Serialize(new { candidates = payload.EnumerateArray().Select(field => new
                 {
                     fieldId = field.GetProperty("fieldId").GetString(),
-                    kind = "HistoricalEvent", title = "Export", content = "A historical value"
+                    kind = CandidateKind, title = "Export", content = "A historical value"
                 }) });
             else
                 content = Reply?.Invoke(payload) ?? JsonSerializer.Serialize(new

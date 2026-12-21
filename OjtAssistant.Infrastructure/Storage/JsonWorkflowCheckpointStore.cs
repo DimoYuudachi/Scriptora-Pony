@@ -94,7 +94,11 @@ public sealed class JsonWorkflowCheckpointStore
                 "チェックポイントが既に更新されています。");
         }
 
-        if (current?.IsCompleted == true)
+        // Completed exports are immutable except for the multi-sheet retry flag.
+        if (current?.IsCompleted == true && (current.Publication is null ||
+            current.LearningFailed == checkpoint.LearningFailed ||
+            JsonSerializer.Serialize(current with { Revision = checkpoint.Revision, LearningFailed = checkpoint.LearningFailed }, _options)
+                != JsonSerializer.Serialize(checkpoint, _options)))
         {
             throw new InvalidOperationException(
                 "完了済みのタスクは更新できません。");

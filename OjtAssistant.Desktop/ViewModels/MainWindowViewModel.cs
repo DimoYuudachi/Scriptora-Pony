@@ -141,27 +141,28 @@ public sealed partial class MainWindowViewModel
         {
             GenerationMessage = string.Empty;
             NeedsAiConnection = false;
-            IDocumentCreationWorkflow? workflow;
-            if (IsTemplateMode)
+            var targets = AdditionalSheets.Where(item => item.Selected).Select(item => item.Name)
+                .Prepend(SelectedSheet.Name).ToArray();
+            var workflows = new List<IDocumentCreationWorkflow>();
+            IsBusy = true;
+            try
             {
-                IsBusy = true;
-                try { workflow = await PrepareTemplateAsync(token); }
-                finally { IsBusy = false; }
-                if (workflow is null) return;
+                foreach (var target in targets)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var workflow = IsTemplateMode ? await PrepareTemplateAsync(target, token)
+                        : _serviceProvider.GetRequiredService<IDocumentCreationWorkflow>();
+                    if (workflow is null) return;
+                    workflows.Add(workflow);
+                }
             }
-            else workflow = _serviceProvider.GetRequiredService<IDocumentCreationWorkflow>();
-            var viewModel = new DocumentCreationViewModel(
-                workflow,
-                _serviceProvider.GetRequiredService<IMemoryStore>(),
-                _serviceProvider.GetRequiredService<UiPreferences>(),
-                _aiSettings,
-                FilePath,
-                SelectedSheet.Name);
+            finally { IsBusy = false; }
 
-            var window = new DocumentCreationWindow(viewModel)
-            {
-                Owner = System.Windows.Application.Current.MainWindow
-            };
+            var pages = workflows.Select((workflow, index) => new DocumentCreationViewModel(
+                workflow, _serviceProvider.GetRequiredService<IMemoryStore>(),
+                _serviceProvider.GetRequiredService<UiPreferences>(), _aiSettings, FilePath, targets[index])).ToArray();
+            var window = new DocumentCreationWindow(pages, _serviceProvider.GetRequiredService<WorkbookPublisher>());
+            window.Owner = System.Windows.Application.Current.MainWindow;
 
             using var backdrop = new ModalBackdrop(System.Windows.Application.Current.MainWindow);
             window.ShowDialog();
@@ -268,10 +269,22 @@ public sealed partial class MainWindowViewModel
 
     partial void OnSelectedSheetChanged(DocumentSheet? value)
     {
+        AdditionalSheets = value is null ? [] :
+            Sheets.Where(sheet => sheet != value).Select(sheet => new ReferenceChoice(sheet.Name)).ToArray();
+        foreach (var target in AdditionalSheets)
+            target.PropertyChanged += (_, _) =>
+            {
+                if (target.Selected && References.FirstOrDefault(item => item.Name == target.Name) is { } reference)
+                    reference.Selected = false;
+            };
         References = IsTemplateMode && value is not null
             ? Sheets.Where(sheet => sheet != value).Select(sheet => new ReferenceChoice(sheet.Name)).ToArray() : [];
         foreach (var choice in References)
-            choice.PropertyChanged += (_, _) => RefreshCandidates(false);
+            choice.PropertyChanged += (_, _) =>
+            {
+                if (choice.Selected) AdditionalSheets.Single(item => item.Name == choice.Name).Selected = false;
+                RefreshCandidates(false);
+            };
         RefreshCandidates(true);
         RefreshRequirements();
     }

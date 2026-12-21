@@ -115,8 +115,11 @@ public sealed class DocumentWorkflowService
 
             SourceFileHash = originalHash,
             TemplateContext = request.TemplateContext,
+            TemplateApprovalVersion = request.TemplateContext is null ? null : WorkflowDraft.CurrentTemplateApprovalVersion,
             UsedMemoryDates = GenerationPromptBuilder.GetPromptMemoryEntries(request)
                 .Select(entry => DateOnly.FromDateTime(entry.UpdatedAt.LocalDateTime)).Distinct().OrderDescending().ToArray(),
+            WeeklyProcessingMode = request.TemplateContext is null &&
+                MemoryAccessPolicy.CanProcess(request.ProcessingMode, request.AllowExternalProcessing) ? request.ProcessingMode : null,
             MemoryInstructions = request.AdditionalInstructions.Split(["\r\n", "\n"], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
         };
 
@@ -136,6 +139,15 @@ public sealed class DocumentWorkflowService
     public async Task<SpreadsheetWriteResult> ExportAsync(
         WorkflowExportRequest request,
         CancellationToken cancellationToken = default)
+    {
+        var plan = await CreatePlanAsync(_planner, request, cancellationToken);
+        return await _writer.WriteAsync(
+            plan,
+            cancellationToken);
+    }
+
+    internal static async Task<SpreadsheetWritePlan> CreatePlanAsync(SpreadsheetWritePlanner planner,
+        WorkflowExportRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -186,7 +198,7 @@ public sealed class DocumentWorkflowService
                 request.AllowOverwriteExistingCells
         };
 
-        var plan = await _planner.CreateAsync(
+        var plan = await planner.CreateAsync(
             writeRequest,
             cancellationToken);
 
@@ -202,9 +214,7 @@ public sealed class DocumentWorkflowService
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        return await _writer.WriteAsync(
-            plan,
-            cancellationToken);
+        return plan;
     }
 
     /// <summary>
@@ -298,7 +308,7 @@ public sealed class DocumentWorkflowService
                 "テンプレートIDが一致しません。");
         }
 
-        if (request.ApprovedFields.Count == 0)
+        if (request.ApprovedFields.Count == 0 && (request.Draft.TemplateContext is null || !request.EmptyReviewConfirmed))
         {
             throw new InvalidDataException(
                 "承認された項目がありません。");

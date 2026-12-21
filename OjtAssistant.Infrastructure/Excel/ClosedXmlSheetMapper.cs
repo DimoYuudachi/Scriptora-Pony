@@ -18,7 +18,7 @@ internal sealed class ClosedXmlSheetMapper
 
     public DocumentSheet Map(
         IXLWorksheet worksheet,
-        int remainingCells)
+        long? remainingCells, IReadOnlyList<SheetDrawingText> drawings)
     {
         var usedOptions = XLCellsUsedOptions.Contents;
 
@@ -27,16 +27,13 @@ internal sealed class ClosedXmlSheetMapper
             usedOptions |= XLCellsUsedOptions.NormalFormats;
         }
 
-        int limit = Math.Min(
-            _options.MaxCellsPerSheet,
-            remainingCells);
 
         var cells = new List<DocumentCell>();
 
         // 使用済みセルのみを読み込む
         foreach (var cell in worksheet.CellsUsed(usedOptions))
         {
-            if (cells.Count >= limit)
+            if (cells.Count >= _options.MaxCellsPerSheet || cells.Count >= remainingCells)
             {
                 throw new InvalidDataException(
                     $"読み込み可能なセル数を超えました: " +
@@ -54,6 +51,7 @@ internal sealed class ClosedXmlSheetMapper
         return new DocumentSheet
         {
             Name = worksheet.Name,
+            DrawingTexts = drawings,
 
             IsHidden =
                 worksheet.Visibility != XLWorksheetVisibility.Visible,

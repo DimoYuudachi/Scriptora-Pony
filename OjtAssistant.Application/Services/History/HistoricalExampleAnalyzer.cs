@@ -148,8 +148,7 @@ public sealed class HistoricalExampleAnalyzer
                 nameof(request.MaximumExamples));
         }
 
-        if (!Enum.IsDefined(request.ProcessingMode) ||
-            !Enum.IsDefined(request.MaximumSensitivity))
+        if (!Enum.IsDefined(request.ProcessingMode))
         {
             throw new ArgumentException(
                 "分析設定が正しくありません。");
@@ -188,27 +187,6 @@ public sealed class HistoricalExampleAnalyzer
 
         // 対象日以降のデータは過去事例として使用しない
         if (example.RecordDate >= request.TargetDate)
-        {
-            return false;
-        }
-
-        if (!Enum.IsDefined(example.Sensitivity))
-        {
-            return false;
-        }
-
-        if (example.Sensitivity ==
-                MemorySensitivity.Restricted ||
-            example.Sensitivity >
-                request.MaximumSensitivity)
-        {
-            return false;
-        }
-
-        if (request.ProcessingMode ==
-                MemoryProcessingMode.ExternalAi &&
-            example.Sensitivity >
-                MemorySensitivity.Internal)
         {
             return false;
         }

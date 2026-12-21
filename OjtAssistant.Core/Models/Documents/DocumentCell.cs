@@ -13,6 +13,8 @@ public sealed class DocumentCell
 
     public string DisplayText { get; init; } = "";
 
+    public int? AnalysisTextOffset { get; init; }
+
     public string? Formula { get; init; }
 
     public CellStyle Style { get; init; } = new();

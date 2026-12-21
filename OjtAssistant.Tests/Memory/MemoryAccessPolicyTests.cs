@@ -142,8 +142,8 @@ public sealed class MemoryAccessPolicyTests
     [Theory]
     [InlineData(MemorySensitivity.Public, true)]
     [InlineData(MemorySensitivity.Internal, true)]
-    [InlineData(MemorySensitivity.Confidential, false)]
-    [InlineData(MemorySensitivity.Restricted, false)]
+    [InlineData(MemorySensitivity.Confidential, true)]
+    [InlineData(MemorySensitivity.Restricted, true)]
     public void CanUse_AppliesExternalSensitivityPolicy(
         MemorySensitivity sensitivity,
         bool expected)
@@ -169,7 +169,7 @@ public sealed class MemoryAccessPolicyTests
     }
 
     [Fact]
-    public void CanUse_RejectsRestrictedLocalMemory()
+    public void CanUse_AllowsLegacyRestrictedLocalMemory()
     {
         var entry = CreateEntry() with
         {
@@ -183,12 +183,12 @@ public sealed class MemoryAccessPolicyTests
                 MemorySensitivity.Restricted
         };
 
-        Assert.False(_policy.CanUse(
+        Assert.True(_policy.CanUse(
             entry, request));
     }
 
     [Fact]
-    public void CanUse_RespectsMaximumSensitivity()
+    public void CanUse_IgnoresLegacyMaximumSensitivity()
     {
         var request = CreateRequest() with
         {
@@ -196,7 +196,7 @@ public sealed class MemoryAccessPolicyTests
                 MemorySensitivity.Public
         };
 
-        Assert.False(_policy.CanUse(
+        Assert.True(_policy.CanUse(
             CreateEntry(), request));
     }
 

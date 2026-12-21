@@ -83,12 +83,14 @@ public sealed class ChatGptProvider : IAiProvider
             messages)
         {
             StreamingEnabled = true,
-            StoredOutputEnabled = false
+            StoredOutputEnabled = false,
+            MaxOutputTokenCount = request.MaxOutputTokens
         };
 
         var content = new StringBuilder();
         var completed = false;
         var responseModel = string.Empty;
+        int? inputTokens = null, outputTokens = null;
 
         var updates = await _client.CreateResponseStreamingAsync(
     options,
@@ -104,12 +106,22 @@ public sealed class ChatGptProvider : IAiProvider
 
                 case StreamingResponseCompletedUpdate final:
                     responseModel = final.Response.Model ?? string.Empty;
+                    inputTokens = final.Response.Usage?.InputTokenCount;
+                    outputTokens = final.Response.Usage?.OutputTokenCount;
                     completed = true;
                     break;
 
-                case StreamingResponseFailedUpdate:
-                    throw new InvalidOperationException(
-                        "AIの応答生成に失敗しました。");
+                case StreamingResponseFailedUpdate failed:
+                    // A failed stream can carry a usage limit over HTTP 200. Never echo provider text.
+                    var code = failed.Response.Error?.Code.ToString();
+                    if (code is "subscription_sharing_usage_limit_exceeded" or "usage_limit_reached" or
+                        "rate_limit_exceeded" or "insufficient_quota")
+                        throw new AiProviderException("AIの応答生成に失敗しました。") { UsageLimitCode = code };
+                    throw new InvalidOperationException("AIの応答生成に失敗しました。");
+
+                case StreamingResponseIncompleteUpdate incomplete when
+                    incomplete.Response.IncompleteStatusDetails?.Reason == ResponseIncompleteStatusReason.MaxOutputTokens:
+                    throw new AiCapacityException("AIの応答が出力上限に達しました。");
 
                 case StreamingResponseIncompleteUpdate:
                     throw new InvalidOperationException(
@@ -147,7 +159,7 @@ public sealed class ChatGptProvider : IAiProvider
         return new AiResponse
         {
             Content = result,
-            ModelName = responseModel
+            ModelName = responseModel, InputTokens = inputTokens, OutputTokens = outputTokens
         };
     }
 }

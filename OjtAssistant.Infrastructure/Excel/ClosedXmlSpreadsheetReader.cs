@@ -19,11 +19,9 @@ public sealed class ClosedXmlSpreadsheetReader
     {
         _options = options ?? new SpreadsheetReaderOptions();
 
-        ArgumentOutOfRangeException.ThrowIfLessThan(
-            _options.MaxCellsPerSheet, 1);
+        if (_options.MaxCellsPerSheet is <= 0) throw new ArgumentOutOfRangeException(nameof(options));
 
-        ArgumentOutOfRangeException.ThrowIfLessThan(
-            _options.MaxTotalCells, 1);
+        if (_options.MaxTotalCells is <= 0) throw new ArgumentOutOfRangeException(nameof(options));
 
         _sheetMapper = new ClosedXmlSheetMapper(_options);
     }
@@ -32,11 +30,15 @@ public sealed class ClosedXmlSpreadsheetReader
     {
         ValidateFile(filePath);
 
-        using var workbook = new XLWorkbook(filePath);
+        using var source = File.OpenRead(filePath);
+        using var workbook = new XLWorkbook(source);
+        source.Position = 0;
+        using var package = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(source, false);
+        var parts = WorksheetDrawingReader.Sheets(package);
 
         var sheets = new List<DocumentSheet>();
 
-        int remainingCells = _options.MaxTotalCells;
+        long? remainingCells = _options.MaxTotalCells;
 
         foreach (var worksheet in workbook.Worksheets)
         {
@@ -49,7 +51,7 @@ public sealed class ClosedXmlSpreadsheetReader
 
             var sheet = _sheetMapper.Map(
                 worksheet,
-                remainingCells);
+                remainingCells, WorksheetDrawingReader.Read(parts[worksheet.Name]));
 
             sheets.Add(sheet);
 

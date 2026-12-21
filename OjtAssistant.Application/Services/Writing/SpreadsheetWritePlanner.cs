@@ -8,8 +8,6 @@ namespace OjtAssistant.Application.Services.Writing;
 /// </summary>
 public sealed class SpreadsheetWritePlanner
 {
-    private const int MaximumOperations = 10000;
-
     private const int MaximumCellCharacters = 32767;
 
     public async Task<SpreadsheetWritePlan> CreateAsync(
@@ -59,6 +57,7 @@ public sealed class SpreadsheetWritePlanner
             SourceFileHash = Convert.ToHexString(hash),
 
             Operations = operations,
+            CopyWithoutChanges = request.TemplateTypedValues && operations.Count == 0,
 
             AllowOverwriteExistingCells =
                 request.AllowOverwriteExistingCells
@@ -107,8 +106,7 @@ public sealed class SpreadsheetWritePlanner
                 "テンプレートIDが一致しません。");
         }
 
-        if (request.ApprovedFields.Count == 0 ||
-            request.ApprovedFields.Count > MaximumOperations)
+        if (!request.TemplateTypedValues && request.ApprovedFields.Count == 0)
         {
             throw new InvalidDataException(
                 "承認済み項目数が正しくありません。");

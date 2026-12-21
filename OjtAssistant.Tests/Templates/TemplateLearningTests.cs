@@ -64,6 +64,36 @@ public sealed class TemplateLearningTests : IDisposable
     }
 
     [Fact]
+    public async Task DrawingEvidenceIsScopedPersistedAndInvalidatedOnEdit()
+    {
+        TemplateLearningRequest DrawingRequest(string text)
+        {
+            var document = Document();
+            var original = document.Sheets.First();
+            var sheet = new DocumentSheet { Name = original.Name, UsedRange = original.UsedRange, Cells = original.Cells,
+                DrawingTexts = [new(42, "Instructions", text)] };
+            return Request(new SpreadsheetDocument { FileName = document.FileName, Sheets = [sheet, .. document.Sheets.Skip(1)] });
+        }
+        var request = DrawingRequest("SYNTHETIC_SHAPE_TEXT");
+        var field = Field(Entry, evidence: [new(TemplateEvidenceKind.TargetLayout, "Target", null, 42)]);
+        var provider = Provider(Definition(request, field));
+        var service = Service(provider);
+        var proposal = await service.AnalyzeAsync(request);
+        Assert.Contains("SYNTHETIC_SHAPE_TEXT", provider.LastRequest!.Messages.Last().Content);
+        Assert.Equal(42u, Assert.Single(proposal.Evidence).ShapeId);
+        var approved = await service.ApproveAsync(request, proposal.Definition, new Dictionary<string, FieldCondition>(), Review(request, Entry));
+        var reopened = await Service().TryReuseAsync(request, approved.Version.TemplateId);
+        Assert.Equal(42u, Assert.Single(reopened!.GetEvidence()).ShapeId);
+        Assert.True((await service.AnalyzeAsync(request)).FromCache);
+        var changed = DrawingRequest("CHANGED_SHAPE_TEXT");
+        Assert.False((await service.AnalyzeAsync(changed)).FromCache);
+        Assert.Null(await service.TryReuseAsync(changed, approved.Version.TemplateId));
+        var missing = Field(Entry, evidence: [new(TemplateEvidenceKind.TargetLayout, "Target", null, 43)]);
+        await Assert.ThrowsAsync<TemplateAnalysisException>(() => service.ApproveAsync(request,
+            Definition(request, missing), new Dictionary<string, FieldCondition>(), Review(request, Entry)));
+    }
+
+    [Fact]
     public async Task LocalCandidatesKeepStructureRecommendationsSeparateFromConfirmedBindings()
     {
         var request = Request(Document());

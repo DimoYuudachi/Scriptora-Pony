@@ -388,8 +388,8 @@ public sealed class HistoricalExampleAnalyzerTests
     [Theory]
     [InlineData(MemorySensitivity.Public, true)]
     [InlineData(MemorySensitivity.Internal, true)]
-    [InlineData(MemorySensitivity.Confidential, false)]
-    [InlineData(MemorySensitivity.Restricted, false)]
+    [InlineData(MemorySensitivity.Confidential, true)]
+    [InlineData(MemorySensitivity.Restricted, true)]
     public void Analyze_AppliesExternalSensitivityPolicy(
         MemorySensitivity sensitivity,
         bool expected)
@@ -418,7 +418,7 @@ public sealed class HistoricalExampleAnalyzerTests
     }
 
     [Fact]
-    public void Analyze_ExcludesRestrictedLocalData()
+    public void Analyze_IncludesFormerlyRestrictedData()
     {
         var example = CreateExample() with
         {
@@ -434,11 +434,11 @@ public sealed class HistoricalExampleAnalyzerTests
 
         var result = _analyzer.Analyze(request);
 
-        Assert.Empty(result.Examples);
+        Assert.Single(result.Examples);
     }
 
     [Fact]
-    public void Analyze_RespectsMaximumSensitivity()
+    public void Analyze_IgnoresLegacyMaximumSensitivity()
     {
         var request = CreateRequest(
             CreateExample()) with
@@ -449,7 +449,7 @@ public sealed class HistoricalExampleAnalyzerTests
 
         var result = _analyzer.Analyze(request);
 
-        Assert.Empty(result.Examples);
+        Assert.Single(result.Examples);
     }
 
     [Theory]

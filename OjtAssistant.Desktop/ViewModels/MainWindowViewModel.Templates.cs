@@ -23,6 +23,7 @@ public sealed record CandidateChoice(string Name, TemplateCandidate? Candidate, 
 
 public sealed partial class MainWindowViewModel
 {
+    [ObservableProperty] private IReadOnlyList<ReferenceChoice> additionalSheets = [];
     [ObservableProperty] private bool isTemplateMode;
     [ObservableProperty] private bool isMatching;
     [ObservableProperty] private IReadOnlyList<ReferenceChoice> references = [];
@@ -103,18 +104,28 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task<IDocumentCreationWorkflow?> PrepareTemplateAsync(CancellationToken token)
+    private async Task<IDocumentCreationWorkflow?> PrepareTemplateAsync(string target, CancellationToken token)
     {
         var choice = SelectedCandidate!;
         var learning = _serviceProvider.GetRequiredService<TemplateLearningService>();
+        var selection = SelectionRequest("selection");
+        var primary = target == SelectedSheet!.Name;
+        if (!primary)
+        {
+            selection = selection with { Analysis = selection.Analysis with { TargetSheetName = target } };
+            var matches = (await learning.FindCandidatesAsync(selection, token))
+                .Where(item => item.ReusableBinding is not null).ToArray();
+            choice = matches.Length == 1 ? new(matches[0].Registration.Version.Definition.Name, matches[0])
+                : new(UiText.Get("Template.New"), null);
+        }
         var saved = choice.Candidate?.Registration;
         if (!choice.EditDefinition && choice.Candidate?.ReusableBinding is { } reusable &&
             reusable.History.Select(sheet => sheet.SheetName).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(References.Where(item => item.Selected).Select(item => item.Name)))
-            return CreateWorkflow(SelectionRequest(reusable.ContentVersion) with { Period = reusable.Period }, saved!.Version);
+            return CreateWorkflow(selection with { ContentVersion = reusable.ContentVersion, Period = reusable.Period }, saved!.Version);
         using var source = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(source, token));
-        var request = SelectionRequest(hash);
+        var request = selection with { ContentVersion = hash };
         var document = await Task.Run(() => _reader.Read(FilePath), token);
         var prior = saved?.Bindings.FirstOrDefault(binding => binding.DocumentId == request.DocumentId &&
             binding.Target.SheetName == request.Analysis.TargetSheetName);
@@ -127,6 +138,7 @@ public sealed partial class MainWindowViewModel
                 { Owner = System.Windows.Application.Current.MainWindow };
             if (review.ShowDialog() != true) return null;
             saved = review.Approved!;
+            if (!primary) return CreateWorkflow(request, saved.Version);
             var approvedChoice = new CandidateChoice(saved.Version.Definition.Name, new(saved, saved.Bindings.Single()));
             Candidates = Candidates.Where(item => item.Candidate?.Registration.Version.TemplateId != saved.Version.TemplateId)
                 .Prepend(approvedChoice with { Name = UiText.Format("Template.Edit", approvedChoice.Name), EditDefinition = true })

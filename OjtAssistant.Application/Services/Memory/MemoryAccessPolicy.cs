@@ -44,8 +44,7 @@ public sealed class MemoryAccessPolicy
                 nameof(request.MaximumCharacters));
         }
 
-        if (!Enum.IsDefined(request.ProcessingMode) ||
-            !Enum.IsDefined(request.MaximumSensitivity))
+        if (!Enum.IsDefined(request.ProcessingMode))
         {
             throw new ArgumentException(
                 "メモリの処理設定が正しくありません。");
@@ -80,8 +79,7 @@ public sealed class MemoryAccessPolicy
                (entry.DocumentId is null || entry.DocumentId == request.DocumentId) &&
                (!request.BeforeDate.HasValue || !entry.RecordDate.HasValue || entry.RecordDate.Value < request.BeforeDate.Value) &&
                IsScopeAllowed(entry.Scope, request) &&
-               IsSensitivityAllowed(
-                   entry.Sensitivity, request);
+               CanProcess(request.ProcessingMode, request.AllowExternalProcessing);
 
     internal static bool CanUseTemplateEntry(MemoryEntry entry, MemoryContextRequest request,
         TemplateMemoryUse use, IReadOnlyDictionary<string, string> compatibleFields)
@@ -108,8 +106,7 @@ public sealed class MemoryAccessPolicy
                checkpoint.CanResume &&
                checkpoint.TemplateRegistrationId == request.TemplateRegistrationId &&
                checkpoint.Scope == request.Scope &&
-               IsSensitivityAllowed(
-                   checkpoint.Sensitivity, request);
+               CanProcess(request.ProcessingMode, request.AllowExternalProcessing);
     }
 
     private static bool IsScopeAllowed(
@@ -133,12 +130,6 @@ public sealed class MemoryAccessPolicy
     internal static bool IncludesSharedMemory(MemoryContextRequest request) =>
         request.TemplateRegistrationId is null && request.IncludeSharedMemory;
 
-    private static bool IsSensitivityAllowed(MemorySensitivity sensitivity, MemoryContextRequest request) =>
-        CanProcess(sensitivity, request.MaximumSensitivity, request.ProcessingMode, request.AllowExternalProcessing);
-
-    internal static bool CanProcess(MemorySensitivity sensitivity, MemorySensitivity maximum,
-        MemoryProcessingMode mode, bool allowExternalProcessing) =>
-        Enum.IsDefined(sensitivity) && Enum.IsDefined(maximum) && Enum.IsDefined(mode) &&
-        sensitivity != MemorySensitivity.Restricted && sensitivity <= maximum &&
-        (mode != MemoryProcessingMode.ExternalAi || (allowExternalProcessing && sensitivity <= MemorySensitivity.Internal));
+    internal static bool CanProcess(MemoryProcessingMode mode, bool allowExternalProcessing) =>
+        mode == MemoryProcessingMode.Local || (mode == MemoryProcessingMode.ExternalAi && allowExternalProcessing);
 }

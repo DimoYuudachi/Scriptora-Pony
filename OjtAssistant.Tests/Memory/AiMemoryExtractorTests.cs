@@ -103,7 +103,7 @@ public sealed class AiMemoryExtractorTests
         });
 
         using var payload = JsonDocument.Parse(provider.LastRequest!.Messages[1].Content);
-        Assert.Equal("allowed", Assert.Single(payload.RootElement.GetProperty("existingMemories").EnumerateArray()).GetString());
+        Assert.Equal(new[] { "allowed", "private" }, payload.RootElement.GetProperty("existingMemories").EnumerateArray().Select(item => item.GetString()));
     }
 
     [Fact]

@@ -207,7 +207,7 @@ public sealed class MemoryContextBuilderTests
     }
 
     [Fact]
-    public async Task BuildAsync_ExcludesConfidentialCheckpoint()
+    public async Task BuildAsync_IncludesAuthorizedConfidentialCheckpoint()
     {
         var checkpoint = CreateCheckpoint() with
         {
@@ -233,7 +233,7 @@ public sealed class MemoryContextBuilderTests
         var context = await CreateBuilder()
             .BuildAsync(request);
 
-        Assert.Null(context.Checkpoint);
+        Assert.NotNull(context.Checkpoint);
     }
 
     [Fact]
@@ -290,8 +290,7 @@ public sealed class MemoryContextBuilderTests
     {
         var entry = CreateEntry("機密情報") with
         {
-            Sensitivity =
-                MemorySensitivity.Confidential
+            Status = MemoryStatus.Rejected
         };
 
         var checkpoint = CreateCheckpoint() with

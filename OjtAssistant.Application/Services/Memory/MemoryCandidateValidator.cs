@@ -1,5 +1,4 @@
-﻿using System.Text.RegularExpressions;
-using OjtAssistant.Core.Models.Memory;
+﻿using OjtAssistant.Core.Models.Memory;
 
 namespace OjtAssistant.Application.Services.Memory;
 
@@ -15,22 +14,6 @@ public sealed class MemoryCandidateValidator
     private const int MaximumContentLength = 4000;
 
     private const int MaximumEvidenceLength = 4000;
-
-    private static readonly Regex SensitivePattern = new(
-        @"(?i)(?:"
-        + @"\bsk-[a-z0-9_-]{12,}"
-        + @"|\bgh[pousr]_[a-z0-9]{12,}"
-        + @"|\bgithub_pat_[a-z0-9_]{12,}"
-        + @"|\bAKIA[A-Z0-9]{16}\b"
-        + @"|\bASIA[A-Z0-9]{16}\b"
-        + @"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-        + @"|\bBearer\s+[a-z0-9._~+/=-]{8,}"
-        + @"|(?:api[\s_-]*key|password|passwd|secret"
-        + @"|access[\s_-]*token|パスワード|密码)"
-        + @"\s*[:=：]\s*\S+"
-        + @")",
-        RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(200));
 
     /// <summary>
     /// 抽出要求を検証する
@@ -211,7 +194,7 @@ public sealed class MemoryCandidateValidator
     internal static void ValidateTemplateSource(string text) => ValidateText(text, MaximumEvidenceLength);
 
     /// <summary>
-    /// 文字列の長さと機密情報を検証する
+    /// 文字列の長さを検証する
     /// </summary>
     private static void ValidateText(
         string value,
@@ -227,12 +210,6 @@ public sealed class MemoryCandidateValidator
         {
             throw new InvalidDataException(
                 "記憶内容が長すぎます。");
-        }
-
-        if (SensitivePattern.IsMatch(value))
-        {
-            throw new InvalidDataException(
-                "機密情報を記憶に保存できません。");
         }
     }
 

@@ -14,6 +14,7 @@ internal static class UiError
     public static string Message(Exception exception, string fallbackKey, bool? chatGpt = null)
     {
         System.Diagnostics.Trace.TraceError("{0}: {1}\n{2}", fallbackKey, exception.GetType().FullName, exception.StackTrace);
+        if (exception is AiProviderException { UsageLimitCode: not null }) return UiText.Get("Error.AiLimit");
         var status = exception switch {
             AiProviderException provider => provider.StatusCode,
             HttpRequestException request => request.StatusCode,

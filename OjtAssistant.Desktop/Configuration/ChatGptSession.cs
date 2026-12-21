@@ -6,7 +6,8 @@ namespace OjtAssistant.Desktop.Configuration;
 /// <summary>Resume and rotate saved credentials. This service never opens an authorization browser.</summary>
 public sealed class ChatGptSession(AiSettings settings, IHttpClientFactory clients)
 {
-    public async Task<ChatGptTokens?> TryResumeAsync(CancellationToken cancellationToken = default, bool forceRefresh = false)
+    public async Task<ChatGptTokens?> TryResumeAsync(CancellationToken cancellationToken = default, bool forceRefresh = false,
+        bool preserveInvalidSession = false)
     {
         using var lease = await settings.AcquireSessionLockAsync(cancellationToken);
         settings.ReloadSession();
@@ -22,7 +23,7 @@ public sealed class ChatGptSession(AiSettings settings, IHttpClientFactory clien
             settings.UpdateChatGptTokens(tokens, renewed);
             return renewed;
         }
-        catch (ChatGptOAuthException ex) when (ex.RequiresSignIn)
+        catch (ChatGptOAuthException ex) when (ex.RequiresSignIn && !preserveInvalidSession)
         {
             settings.SignOutChatGpt(); // Retains registration; no new dynamic client on the next sign-in.
             return null;

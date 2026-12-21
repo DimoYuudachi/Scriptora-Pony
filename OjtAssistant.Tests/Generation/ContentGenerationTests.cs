@@ -226,8 +226,8 @@ public sealed class ContentGenerationTests
     [Theory]
     [InlineData(MemorySensitivity.Public, true)]
     [InlineData(MemorySensitivity.Internal, true)]
-    [InlineData(MemorySensitivity.Confidential, false)]
-    [InlineData(MemorySensitivity.Restricted, false)]
+    [InlineData(MemorySensitivity.Confidential, true)]
+    [InlineData(MemorySensitivity.Restricted, true)]
     public void BuildUserPrompt_FiltersExternalFacts(
         MemorySensitivity sensitivity,
         bool expected)

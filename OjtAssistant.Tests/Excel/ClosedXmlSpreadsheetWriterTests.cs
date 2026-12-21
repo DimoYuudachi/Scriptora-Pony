@@ -1,3 +1,4 @@
+using X = DocumentFormat.OpenXml.Spreadsheet;
 ﻿using System.Security.Cryptography;
 using ClosedXML.Excel;
 using OjtAssistant.Core.Models.Documents;
@@ -108,6 +109,30 @@ public sealed class ClosedXmlSpreadsheetWriterTests
     }
 
     [Fact]
+    public async Task WriteAsync_DoesNotMaterializeAnImplicitColumnWidth()
+    {
+        using (var package = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(_sourcePath, true))
+        {
+            var sheet = package.WorkbookPart!.WorksheetParts.First(part =>
+                part.Worksheet.Descendants<X.Cell>().Any(cell => cell.CellReference == "A2"));
+            var format = sheet.Worksheet.GetFirstChild<X.SheetFormatProperties>()!;
+            format.BaseColumnWidth = 8;
+            format.DefaultColumnWidth = null;
+            sheet.Worksheet.RemoveAllChildren<X.Columns>();
+            sheet.Worksheet.AddChild(new X.Columns(
+                new X.Column { Min = 2, Max = 2, Width = 25, CustomWidth = true }));
+        }
+
+        await _writer.WriteAsync(CreatePlan());
+        using var saved = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(_outputPath, false);
+        var report = saved.WorkbookPart!.WorksheetParts.Single(part =>
+            part.Worksheet.Descendants<X.Cell>().Any(cell => cell.CellReference == "A2"));
+        Assert.Null(report.Worksheet.GetFirstChild<X.SheetFormatProperties>()!.DefaultColumnWidth);
+        Assert.DoesNotContain(report.Worksheet.Descendants<X.Column>(),
+            column => column.Min?.Value == 1 && column.Width is not null);
+    }
+
+    [Fact]
     public async Task WriteAsync_CreatesOutputFile()
     {
         var result = await _writer.WriteAsync(
@@ -125,6 +150,30 @@ public sealed class ClosedXmlSpreadsheetWriterTests
             workbook.Worksheet("Report")
                 .Cell("B2")
                 .GetString());
+    }
+
+    [Theory]
+    [InlineData(9_999)]
+    [InlineData(10_000)]
+    [InlineData(10_001)]
+    public async Task WriteAsync_PublishesAllOperationsAroundFormerLimit(int count)
+    {
+        var before = SHA256.HashData(await File.ReadAllBytesAsync(_sourcePath));
+        var plan = CreatePlan() with
+        {
+            Operations = Enumerable.Range(4, count).Select(row => new CellWriteOperation
+            {
+                FieldId = $"field-{row}", Position = new(row, 2), SheetName = "Report", Value = $"Value {row}"
+            }).ToArray()
+        };
+        var result = await _writer.WriteAsync(plan);
+        Assert.Equal(count, result.WrittenCellCount);
+        using var written = new XLWorkbook(result.OutputFilePath);
+        var report = written.Worksheet("Report");
+        Assert.Equal(count, report.Column(2).CellsUsed().Count());
+        Assert.Equal($"Value {count + 3}", report.Cell(count + 3, 2).GetString());
+        Assert.Equal("1+1", report.Cell("A2").FormulaA1);
+        Assert.Equal(before, SHA256.HashData(await File.ReadAllBytesAsync(_sourcePath)));
     }
 
     [Fact]

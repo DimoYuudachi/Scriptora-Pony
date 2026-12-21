@@ -5,6 +5,9 @@
 /// </summary>
 public sealed class TemplateAnalysisException : Exception
 {
+    internal bool CapacityExceeded { get; init; }
+    internal bool EvidenceInvalid { get; init; }
+
     public TemplateAnalysisException(string message)
         : base(message)
     {

@@ -27,6 +27,8 @@ public sealed record SpreadsheetWritePlan
         init;
     } = Array.Empty<CellWriteOperation>();
 
+    public bool CopyWithoutChanges { get; init; }
+
     public bool AllowOverwriteExistingCells { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }

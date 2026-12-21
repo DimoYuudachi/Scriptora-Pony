@@ -17,7 +17,5 @@ public sealed class TemplateAnalysisOptions
 
     public int MaxResponseCharacters { get; init; } = 200_000;
 
-    public int MaxFields { get; init; } = 500;
-
     public int MaxOutputTokens { get; init; } = 16_000;
 }

@@ -321,6 +321,26 @@ public sealed class WorkflowRecoveryTests
     }
 
     [Fact]
+    public async Task LegacyWeeklyCompletionWithoutPublicationOrDigestStaysOutsideGroupRecovery()
+    {
+        var draft = await GenerateAsync();
+        var reviewed = await SaveReviewAsync(draft);
+        var result = await _workflow.ExportAsync(WorkflowTestFactory.CreateExportRequest(draft, _outputPath));
+        await _recovery.CompleteAsync(draft.Scope, draft.Id, reviewed.Revision, result);
+        var file = Directory.EnumerateFiles(_storageDirectory, "*.json", SearchOption.AllDirectories).Single();
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(file))!.AsObject();
+        Assert.False(node.ContainsKey("Publication"));
+        Assert.False(node.ContainsKey("LearningFailed"));
+        node["Draft"]!.AsObject().Remove("WeeklyProcessingMode");
+        await File.WriteAllTextAsync(file, node.ToJsonString());
+        var saved = Assert.Single(await new JsonWorkflowCheckpointStore(_storageDirectory).ListAsync(draft.Scope));
+        Assert.True(saved.IsCompleted);
+        Assert.Null(saved.PublishedOutputHash);
+        Assert.Null(saved.Publication);
+        Assert.Null(saved.Draft.WeeklyProcessingMode);
+    }
+
+    [Fact]
     public async Task PublishedExportRecoversAfterRestartWithoutRepeatingTheWrite()
     {
         var draft = await GenerateAsync();

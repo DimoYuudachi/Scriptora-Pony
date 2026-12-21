@@ -56,6 +56,7 @@ public partial class TemplateReviewWindow : Window
         TemplateRegistration? previous, TemplateLearningService service)
     {
         InitializeComponent();
+        Title += " — " + request.Analysis.TargetSheetName;
         (this.request, this.definition, this.previous, this.service) = (request, definition, previous, service);
         var prior = previous?.Bindings.FirstOrDefault(binding => binding.DocumentId == request.DocumentId &&
             binding.Target.SheetName == request.Analysis.TargetSheetName);
@@ -65,7 +66,7 @@ public partial class TemplateReviewWindow : Window
             foreach (var sheet in request.Analysis.ReferenceSheetNames)
             {
                 var mapping = prior?.History.FirstOrDefault(binding => binding.SheetName == sheet)?.Fields[field.Id];
-                var evidence = field.Evidence?.Where(item => item.Kind == TemplateEvidenceKind.HistoricalLayout &&
+                var evidence = field.Evidence?.Where(item => item.ShapeId is null && item.Kind == TemplateEvidenceKind.HistoricalLayout &&
                     item.SheetName == sheet).Select(item => item.Range).Distinct().ToArray();
                 var range = mapping is not null ? mapping.Range : previous is null && evidence?.Length == 1 ? evidence[0] : null;
                 history.Add(new(field, sheet, range is null ? "" : Format(range)));
@@ -76,6 +77,33 @@ public partial class TemplateReviewWindow : Window
         Fields.ItemsSource = rows;
         History.ItemsSource = history;
         HistoryExpander.Visibility = history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    // Local review only. Read the current mapping on hover, including edits made after analysis.
+    private void ShowFieldContext(object sender, ToolTipEventArgs args)
+    {
+        if (sender is not DataGridRow { Item: Row row } container)
+        {
+            args.Handled = true;
+            return;
+        }
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(row.Field.Description)) lines.Add(row.Field.Description);
+        foreach (var link in history.Where(h => h.Field.Id == row.Field.Id && !string.IsNullOrWhiteSpace(h.Address)))
+        {
+            var sheet = request.Analysis.Document.Sheets.FirstOrDefault(s => !s.IsHidden && s.Name == link.Sheet);
+            if (sheet is null) continue;
+            CellPosition anchor;
+            try { anchor = Parse(link.Address).Start; }
+            catch (Exception error) when (error is FormatException or ArgumentException or OverflowException) { continue; }
+            var cell = sheet.Cells.FirstOrDefault(c => c.Position == anchor);
+            if (cell is null || cell.HasFormula || string.IsNullOrWhiteSpace(cell.DisplayText)) continue;
+            var text = cell.DisplayText;
+            lines.Add($"{sheet.Name}!{link.Address}  {(text.Length > 120 ? text[..120] + "…" : text)}");
+            if (lines.Count == 4) break;
+        }
+        container.ToolTip = string.Join(Environment.NewLine, lines);
+        args.Handled = lines.Count == 0;
     }
 
     private async void Approve(object sender, RoutedEventArgs args)

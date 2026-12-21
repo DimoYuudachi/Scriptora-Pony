@@ -26,8 +26,7 @@ public sealed class MemoryDocumentExporter
                 "メモリの出力が許可されていません。");
         }
 
-        if (!Enum.IsDefined(request.Format) ||
-            !Enum.IsDefined(request.MaximumSensitivity))
+        if (!Enum.IsDefined(request.Format))
         {
             throw new ArgumentException(
                 "出力設定が正しくありません。");
@@ -61,11 +60,7 @@ public sealed class MemoryDocumentExporter
         var entries = request.Snapshot.Entries
             .Where(entry =>
                 entry.TemplateRegistrationId is null &&
-                entry.IsConfirmed &&
-                entry.Sensitivity !=
-                    MemorySensitivity.Restricted &&
-                entry.Sensitivity <=
-                    request.MaximumSensitivity)
+                entry.IsConfirmed)
             .Select(entry => entry with
             {
                 SourceReference = null
@@ -80,10 +75,6 @@ public sealed class MemoryDocumentExporter
             ? request.Snapshot.Checkpoints
                 .Where(checkpoint =>
                     checkpoint.TemplateRegistrationId is null &&
-                    checkpoint.Sensitivity !=
-                        MemorySensitivity.Restricted &&
-                    checkpoint.Sensitivity <=
-                        request.MaximumSensitivity &&
                     checkpoint.RelatedMemoryIds.All(
                         allowedIds.Contains))
                 .ToArray()
@@ -171,9 +162,6 @@ public sealed class MemoryDocumentExporter
 
                 builder.AppendLine(
                     $"- Source: {entry.Source}");
-
-                builder.AppendLine(
-                    $"- Sensitivity: {entry.Sensitivity}");
 
                 builder.AppendLine(
                     $"- Revision: {entry.Revision}");

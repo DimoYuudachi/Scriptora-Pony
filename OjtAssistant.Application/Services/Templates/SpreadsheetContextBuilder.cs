@@ -29,7 +29,7 @@ internal sealed class SpreadsheetContextBuilder
 
         string json = JsonSerializer.Serialize(context);
         if (json.Length > _options.MaxContextCharacters)
-            throw new TemplateAnalysisException("AI分析用データが上限を超えています。");
+            throw new TemplateAnalysisException("AI分析用データが上限を超えています。") { CapacityExceeded = true };
 
         return json;
     }
@@ -38,13 +38,6 @@ internal sealed class SpreadsheetContextBuilder
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Document);
-
-        if (request.ReferenceSheetNames.Count >
-            _options.MaxReferenceSheets)
-        {
-            throw new TemplateAnalysisException(
-                "参照シート数が上限を超えています。");
-        }
 
         if (request.ReferenceSheetNames
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -116,19 +109,20 @@ internal sealed class SpreadsheetContextBuilder
         if (sheet.Cells.Count > _options.MaxCellsPerSheet)
         {
             throw new TemplateAnalysisException(
-                "シートのセル数が上限を超えています。");
+                "シートのセル数が上限を超えています。") { CapacityExceeded = true };
         }
 
         if (sheet.MergedRanges.Count >
             _options.MaxCellsPerSheet)
         {
             throw new TemplateAnalysisException(
-                "結合セル範囲が上限を超えています。");
+                "結合セル範囲が上限を超えています。") { CapacityExceeded = true };
         }
 
         return new
         {
             name = sheet.Name,
+            readOnlyDrawingTexts = sheet.DrawingTexts,
 
             usedRange = sheet.UsedRange is null
                 ? null
@@ -149,7 +143,7 @@ internal sealed class SpreadsheetContextBuilder
     /// </summary>
     private object BuildCell(DocumentCell cell, bool structureOnly)
     {
-        return new
+        var model = new
         {
             r = cell.Position.Row,
 
@@ -177,6 +171,10 @@ internal sealed class SpreadsheetContextBuilder
 
             format = cell.Style.NumberFormat
         };
+        if (cell.AnalysisTextOffset is not { } offset) return model;
+        var fragment = JsonSerializer.SerializeToNode(model)!.AsObject();
+        fragment["textOffset"] = offset;
+        return fragment;
     }
 
     /// <summary>
@@ -207,6 +205,6 @@ internal sealed class SpreadsheetContextBuilder
         }
 
         throw new TemplateAnalysisException(
-            "セルの文字数が上限を超えています。");
+            "セルの文字数が上限を超えています。") { CapacityExceeded = true };
     }
 }

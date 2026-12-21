@@ -13,5 +13,6 @@ public interface IDocumentCreationWorkflow
     Task<WorkflowCheckpoint> ExportAsync(WorkflowDraft draft, IReadOnlyList<ApprovedFieldValue> fields,
         string path, Action<string> published);
 
-    Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions);
+    Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions,
+        CancellationToken token = default);
 }

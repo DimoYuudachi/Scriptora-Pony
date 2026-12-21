@@ -1,6 +1,8 @@
 ﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 using OjtAssistant.Application.Services.Templates;
+using OjtAssistant.Core.Interfaces;
+using OjtAssistant.Core.Models.AI;
 using OjtAssistant.Core.Models.Documents;
 using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Infrastructure.Storage.Memory;
@@ -236,6 +238,42 @@ public sealed class AiTemplateAnalyzerTests
     }
 
     [Fact]
+    public async Task StructureBatchesPreserveLongCellIntervalsWithoutBreakingSurrogatePairs()
+    {
+        string root = NewCacheDirectory();
+        const int prefixLength = 2000;
+        string text = new string('a', prefixLength) + "📘" + new string('b', 2002) + "末尾";
+        var provider = new StructureBatchProvider(longText: true);
+        var request = CreateRequest(referenceSheets: []) with
+        {
+            Document = new SpreadsheetDocument
+            {
+                FileName = "text.xlsx",
+                Sheets = [new() { Name = "Target", UsedRange = CreateRange(1, 1, 1, 1), Cells = [CreateTextCell(1, 1, text)] }]
+            }
+        };
+        var cache = new JsonTemplateAnalysisCache(new MemoryStorageOptions { RootDirectory = root });
+        var service = new CachedTemplateAnalysisService(cache, () => new AiTemplateAnalyzer(provider));
+        try
+        {
+            var scope = new MemoryScope("user", "workspace");
+            await service.AnalyzeAsync(scope, request);
+            Assert.True(provider.Fragments.Count > 2);
+            int offset = 0;
+            foreach (var fragment in provider.Fragments)
+            {
+                Assert.Equal(offset, fragment.Offset);
+                Assert.Equal(text.Substring(offset, fragment.Text.Length), fragment.Text);
+                offset += fragment.Text.Length;
+            }
+            Assert.Equal(text.Length, offset);
+            Assert.True((await service.AnalyzeAsync(scope, request)).IsRestored);
+            Assert.Equal(provider.Fragments.Count, provider.Calls);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task AnalyzeAsync_ReturnsValidTemplate()
     {
         var provider = new StubAiProvider(
@@ -261,6 +299,37 @@ public sealed class AiTemplateAnalyzerTests
     }
 
     [Fact]
+    public async Task InvalidStructuralEvidenceGetsOneCorrectionAndValidCoordinatesAreRetained()
+    {
+        string Response(CellRange evidence) => CreateResponse(fields:
+        [
+            new()
+            {
+                Id = "field", Name = "Field", Range = CreateRange(2, 2, 2, 2),
+                Evidence = [new(TemplateEvidenceKind.TargetLayout, "Target", evidence)]
+            }
+        ]);
+        var bad = Response(CreateRange(1, 1, 2, 1));
+        var good = Response(CreateRange(1, 1, 1, 1));
+        var provider = new SequenceProvider(bad, good);
+        var request = CreateRequest() with { StructureOnlyReferences = true };
+        var result = await new AiTemplateAnalyzer(provider).AnalyzeAsync(request);
+        Assert.Equal(CreateRange(1, 1, 1, 1), Assert.Single(Assert.Single(result.GetAllFields()).Evidence!).Range);
+        Assert.Equal(2, provider.Calls);
+
+        var invalid = new SequenceProvider(bad, bad);
+        await Assert.ThrowsAsync<TemplateAnalysisException>(() => new AiTemplateAnalyzer(invalid).AnalyzeAsync(request));
+        Assert.Equal(2, invalid.Calls);
+    }
+
+    private sealed class SequenceProvider(params string[] replies) : IAiProvider
+    {
+        public int Calls { get; private set; }
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AiResponse { Content = replies[Calls++] });
+    }
+
+    [Fact]
     public async Task AnalyzeAsync_RequiresPermission()
     {
         var provider = new StubAiProvider(
@@ -275,6 +344,19 @@ public sealed class AiTemplateAnalyzerTests
                         allowAiProcessing: false)));
 
         Assert.Equal(0, provider.CallCount);
+    }
+
+    [Fact]
+    public async Task StructureOnlyUsesTargetHeadersWithoutDisclosingHistoricalAnswers()
+    {
+        var provider = new StubAiProvider(CreateResponse());
+        await new AiTemplateAnalyzer(provider).AnalyzeAsync(CreateRequest() with { StructureOnlyReferences = true });
+        var messages = provider.LastRequest!.Messages;
+        Assert.Contains("行見出しと列見出し", messages.First().Content);
+        Assert.Contains("用途を断定しない", messages.First().Content);
+        Assert.Contains("作業内容", messages.Last().Content);
+        Assert.DoesNotContain("REFERENCE_CONTENT", messages.Last().Content);
+        Assert.DoesNotContain("PRIVATE_CONTENT", messages.Last().Content);
     }
 
     [Fact]
@@ -606,6 +688,69 @@ public sealed class AiTemplateAnalyzerTests
 
     private static string NewCacheDirectory() => Path.Combine(
         Path.GetTempPath(), "OjtAssistantTests", Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task StructureBatchesCoverAllRowsAndRestoreEmptyAndNonemptyResults()
+    {
+        string root = NewCacheDirectory();
+        var scope = new MemoryScope("user", "workspace");
+        var provider = new StructureBatchProvider();
+        var rows = Enumerable.Range(1, 3100).ToArray();
+        var target = new DocumentSheet
+        {
+            Name = "Target", UsedRange = CreateRange(1, 1, rows.Length, 4),
+            Cells = rows.Select(row => CreateEmptyCell(row, 2)).ToArray(),
+            MergedRanges = [CreateRange(1549, 1, 1552, 1), .. rows.Select(row => CreateRange(row, 3, row, 4))]
+        };
+        var request = CreateRequest(referenceSheets: []) with
+        {
+            Document = new SpreadsheetDocument { FileName = "large.xlsx", Sheets = [target] }
+        };
+        CachedTemplateAnalysisService Create() => new(new JsonTemplateAnalysisCache(new MemoryStorageOptions
+            { RootDirectory = root }), () => new AiTemplateAnalyzer(provider));
+        try
+        {
+            var first = await Create().AnalyzeAsync(scope, request);
+            Assert.False(first.IsRestored);
+            Assert.Equal(rows, provider.Rows.Order().ToArray());
+            Assert.True(provider.Calls > 1);
+            Assert.Equal(rows.Where(row => row % 4 == 0 && row <= 2300), first.Definition.GetAllFields()
+                .Select(field => field.Range.Start.Row).Order());
+            Assert.Equal(3101, provider.Merges);
+            int calls = provider.Calls;
+            var warm = await Create().AnalyzeAsync(scope, request);
+            Assert.True(warm.IsRestored);
+            Assert.Equal(calls, provider.Calls);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class StructureBatchProvider(bool longText = false) : IAiProvider
+    {
+        public List<int> Rows { get; } = [];
+        public List<(int Offset, string Text)> Fragments { get; } = [];
+        public int Calls { get; private set; }
+        public int Merges { get; private set; }
+
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            using var json = JsonDocument.Parse(request.Messages[^1].Content);
+            var target = json.RootElement.GetProperty("spreadsheet").GetProperty("targetSheet");
+            Merges += target.GetProperty("mergedRanges").GetArrayLength();
+            if (longText)
+            {
+                var cell = target.GetProperty("cells").EnumerateArray().Single();
+                Fragments.Add((cell.GetProperty("textOffset").GetInt32(), cell.GetProperty("text").GetString()!));
+                return Task.FromResult(new AiResponse { Content = CreateResponse(fields: [], referenceSheets: []) });
+            }
+            var rows = target.GetProperty("cells").EnumerateArray().Select(cell => cell.GetProperty("r").GetInt32()).ToArray();
+            Rows.AddRange(rows);
+            var fields = rows.Where(row => row % 4 == 0 && row <= 2300)
+                .Select(row => CreateField($"row-{row}", row, 2, row, 2)).ToArray();
+            return Task.FromResult(new AiResponse { Content = CreateResponse(fields: fields, referenceSheets: []) });
+        }
+    }
 
     [Fact]
     public async Task CachedAnalysis_RestoresFromDiskWithoutCreatingProvider()

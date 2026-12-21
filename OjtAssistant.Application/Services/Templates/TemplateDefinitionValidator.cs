@@ -9,14 +9,6 @@ namespace OjtAssistant.Application.Services.Templates;
 /// </summary>
 internal sealed class TemplateDefinitionValidator
 {
-    private readonly TemplateAnalysisOptions _options;
-
-    public TemplateDefinitionValidator(
-        TemplateAnalysisOptions options)
-    {
-        _options = options;
-    }
-
     public void Validate(
         TemplateDefinition definition,
         TemplateAnalysisRequest request)
@@ -75,11 +67,6 @@ internal sealed class TemplateDefinitionValidator
                         ValidateEvidence(reference, request, evidenceSheets);
                 }
 
-                if (fieldIds.Count > _options.MaxFields)
-                {
-                    throw new TemplateAnalysisException(
-                        "入力項目数が上限を超えています。");
-                }
             }
         }
     }
@@ -90,12 +77,19 @@ internal sealed class TemplateDefinitionValidator
         if (reference is null || string.IsNullOrWhiteSpace(reference.SheetName) ||
             !sheets.TryGetValue(reference.SheetName, out var sheet) ||
             reference.Kind != (sheet.Name == request.TargetSheetName
-                ? TemplateEvidenceKind.TargetLayout : TemplateEvidenceKind.HistoricalLayout) ||
-            reference.Range is not { } range || sheet.UsedRange is not { } used ||
+                ? TemplateEvidenceKind.TargetLayout : TemplateEvidenceKind.HistoricalLayout))
+            throw new TemplateAnalysisException("フィールドの構造根拠が正しくありません。") { EvidenceInvalid = true };
+        if (reference.ShapeId is { } shapeId)
+        {
+            if (reference.Range is not null || !sheet.DrawingTexts.Any(item => item.ShapeId == shapeId))
+                throw new TemplateAnalysisException("図形の参照先が正しくありません。") { EvidenceInvalid = true };
+            return;
+        }
+        if (reference.Range is not { } range || sheet.UsedRange is not { } used ||
             !used.Contains(range.Start) || !used.Contains(range.End) ||
             (!sheet.MergedRanges.Contains(range) && (range.Start != range.End ||
                 !sheet.Cells.Any(cell => cell.Position == range.Start))))
-            throw new TemplateAnalysisException("フィールドの構造根拠が正しくありません。");
+            throw new TemplateAnalysisException("フィールドの構造根拠が正しくありません。") { EvidenceInvalid = true };
     }
 
     /// <summary>

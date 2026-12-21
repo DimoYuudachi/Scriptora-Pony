@@ -24,7 +24,11 @@ internal static class AiResponseMapper
             var finishReason = ReadString(
                 choice, "finish_reason");
 
-            if (finishReason is "length" or "content_filter")
+            if (finishReason == "length")
+                throw new AiProviderException("AIの応答が正常に完了しませんでした。",
+                    innerException: new AiCapacityException("AIの応答が出力上限に達しました。"));
+
+            if (finishReason == "content_filter")
             {
                 throw new AiProviderException(
                     "AIの応答が正常に完了しませんでした。");

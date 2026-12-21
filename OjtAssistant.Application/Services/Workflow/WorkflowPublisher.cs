@@ -15,7 +15,7 @@ internal sealed class WorkflowPublisher(IDocumentWorkflowService documents, Work
             var result = await documents.ExportAsync(new WorkflowExportRequest
             {
                 Scope = checkpoint.Draft.Scope, Draft = checkpoint.Draft, ApprovedFields = checkpoint.ApprovedFields,
-                OutputFilePath = stagingPath
+                EmptyReviewConfirmed = checkpoint.EmptyReviewConfirmed, OutputFilePath = stagingPath
             }, token);
             var pending = await recovery.PrepareExportAsync(checkpoint, destination, result, token);
             token.ThrowIfCancellationRequested();

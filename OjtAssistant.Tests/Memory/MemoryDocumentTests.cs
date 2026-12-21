@@ -93,7 +93,7 @@ public sealed class MemoryDocumentTests
     [Theory]
     [InlineData(MemoryDocumentFormat.Json)]
     [InlineData(MemoryDocumentFormat.Markdown)]
-    public void Export_FiltersSensitiveMemory(
+    public void Export_IncludesConfirmedMemoryOfAnyLegacyLevel(
         MemoryDocumentFormat format)
     {
         var exporter =
@@ -123,15 +123,15 @@ public sealed class MemoryDocumentTests
         Assert.Contains(
             "PUBLIC_DATA", document.Content);
 
-        Assert.DoesNotContain(
+        Assert.Contains(
             "INTERNAL_DATA", document.Content);
 
-        Assert.DoesNotContain(
+        Assert.Contains(
             "CONFIDENTIAL_DATA", document.Content);
     }
 
     [Fact]
-    public void Export_AlwaysExcludesRestrictedMemory()
+    public void Export_IncludesLegacyRestrictedMemory()
     {
         var exporter =
             new MemoryDocumentExporter();
@@ -152,7 +152,7 @@ public sealed class MemoryDocumentTests
                     MemorySensitivity.Restricted
             });
 
-        Assert.DoesNotContain(
+        Assert.Contains(
             "RESTRICTED_DATA", document.Content);
     }
 
@@ -233,7 +233,7 @@ public sealed class MemoryDocumentTests
             imported.Status);
 
         Assert.Equal(
-            MemorySensitivity.Internal,
+            MemorySensitivity.Public,
             imported.Sensitivity);
 
         Assert.Equal(1, imported.Revision);
@@ -349,9 +349,7 @@ public sealed class MemoryDocumentTests
         var exporter =
             new MemoryDocumentExporter();
 
-        var entry = CreateEntry(
-            "INTERNAL_DATA",
-            MemorySensitivity.Internal);
+        var entry = CreateEntry("PENDING_DATA") with { Status = MemoryStatus.PendingReview };
 
         var snapshot = CreateSnapshot(entry)
             with

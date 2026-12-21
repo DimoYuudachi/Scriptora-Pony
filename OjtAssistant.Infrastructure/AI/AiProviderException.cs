@@ -7,6 +7,8 @@ namespace OjtAssistant.Infrastructure.AI;
 /// </summary>
 public sealed class AiProviderException : Exception
 {
+    public string? UsageLimitCode { get; internal init; }
+
     public HttpStatusCode? StatusCode { get; }
 
     public AiProviderException(

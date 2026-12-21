@@ -31,7 +31,11 @@ public sealed class WeeklyDocumentWorkflow(
             synchronizing();
             await Task.Run(async () =>
             {
-                await history.RecoverExportsAsync(scope, path, date, checkpoints, reader, token);
+                try { await history.RecoverExportsAsync(scope, path, date, checkpoints, reader, token); }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Prior weekly export deferred ({0}).", error.GetType().Name);
+                }
                 await history.SynchronizeAsync(document, path, date, scope, token);
             }, token);
         }
@@ -68,7 +72,8 @@ public sealed class WeeklyDocumentWorkflow(
         return await new WorkflowPublisher(documents, recovery).PublishAsync(checkpoint, path, published);
     }
 
-    public Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions) =>
+    public Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions,
+        CancellationToken token = default) =>
         Task.Run(() => (history ?? throw new InvalidOperationException("記憶サービスが設定されていません。"))
-            .LearnExportAsync(checkpoint, instructions, reader));
+            .LearnExportAsync(checkpoint, instructions, reader, token), token);
 }

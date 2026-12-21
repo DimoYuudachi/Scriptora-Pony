@@ -1,4 +1,5 @@
 using OjtAssistant.Application.Services.Templates;
+using OjtAssistant.Application.Services.Memory;
 using OjtAssistant.Core.Models.Templates;
 using OjtAssistant.Core.Models.Documents;
 using OjtAssistant.Application.Services.Workflow;
@@ -20,8 +21,10 @@ using OjtAssistant.Infrastructure.AI;
 using OjtAssistant.Infrastructure.Excel;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.Generation;
+using OjtAssistant.Core.Models.AI;
 using OjtAssistant.Core.Models.Workflow;
 using OjtAssistant.Core.Models.Writing;
+using OjtAssistant.Core.Models.Memory;
 using OjtAssistant.Infrastructure.Storage.Memory;
 using OjtAssistant.Infrastructure.Storage.Templates;
 using OjtAssistant.Desktop.Controls;
@@ -29,8 +32,14 @@ using OjtAssistant.Desktop.Controls;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            var check = args[0] == "--independent-memory" ? IndependentMemoryCheck.RunAsync(args) : RealTemplateCheck.RunAsync(args);
+            Environment.ExitCode = check.GetAwaiter().GetResult();
+            return;
+        }
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         foreach (var file in new[] { "Theme.Retro", "Strings", "Styles.Retro" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary {
@@ -42,6 +51,34 @@ internal static class Program
         });
         app.Run();
     }
+    private static void VerifyMemoryReviewWindow()
+    {
+        var mapped = Guid.NewGuid();
+        var suggested = Guid.NewGuid();
+        var unresolved = Guid.NewGuid();
+        var fields = new Dictionary<string, string> { ["approved-field"] = "記入項目" };
+        var window = new TemplateMemoryReviewWindow([
+            new(mapped, 2, "確認済み項目", ["参照"], "Mapped example", "Evidence", TemplateMemoryKind.HistoricalEvent),
+            new(suggested, 0, "", ["参照 · R2C1"], "Suggested rule", "Evidence", TemplateMemoryKind.FieldRule,
+                "approved-field", fields),
+            new(unresolved, 0, "", ["参照 · 図形 3"], "Unresolved", "Evidence", TemplateMemoryKind.StableFact, null, fields)
+        ]);
+        using var watchdog = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var closeOnTimeout = watchdog.Token.Register(() => window.Dispatcher.BeginInvoke(new Action(window.Close)));
+        window.Loaded += (_, _) => window.Dispatcher.BeginInvoke(() =>
+        {
+            Descendants<Button>(window).Single(button => Equals(button.Content, "未選択をまとめて確認"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Descendants<Button>(window).Single(button => button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        });
+        Check(window.ShowDialog() == true, "The consolidated memory review did not save.");
+        Check(window.Choices.Select(choice => choice.EntryId).ToHashSet().SetEquals([mapped, suggested]) &&
+            window.Choices.Single(choice => choice.EntryId == suggested).FieldId == "approved-field" &&
+            window.Choices.All(choice => choice.PermittedUse is null),
+            "Bulk confirmation assigned an unresolved field or granted reuse.");
+        Console.WriteLine("PASS: consolidated memory review preserves suggested fields and defers unresolved sources");
+    }
+
     private static void Check(bool value, string message)
     { if (!value) throw new InvalidOperationException(message); }
     private static string FramePixels(ImageSource source)
@@ -66,6 +103,7 @@ internal static class Program
         Directory.CreateDirectory(root);
         try
         {
+            VerifyMemoryReviewWindow();
             var invalidProfile = Path.Combine(root, "invalid-profile.bin");
             var protectedNull = System.Security.Cryptography.ProtectedData.Protect(
                 "null"u8.ToArray(), null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
@@ -169,6 +207,7 @@ internal static class Program
             Check(!Encoding.UTF8.GetString(File.ReadAllBytes(profile)).Contains("test-rotated"), "Credentials were not DPAPI-protected");
             Console.WriteLine("PASS: cached login, restart, DPAPI storage, serialized rotation across 8 settings instances");
 
+            await CheckUnauthorizedRetryAsync(reloaded, clients, handler);
             handler.Error = "temporarily_unavailable";
             try { await new ChatGptSession(reloaded, clients).TryResumeAsync(forceRefresh: true); throw new Exception("Expected refresh failure"); }
             catch (ChatGptOAuthException) { }
@@ -200,6 +239,8 @@ internal static class Program
             var sample = Path.Combine(Directory.GetCurrentDirectory(), "OjtAssistant.Tests/TestData/OjtSample.xlsx");
             await (Task)typeof(MainWindowViewModel).GetMethod("LoadFileAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mainVm, [sample])!;
             Check(mainVm.SelectedSheet == mainVm.Sheets.OrderBy(sheet => sheet.Name, StringComparer.Ordinal).Last(), "Latest week not selected");
+            Check(mainVm.AdditionalSheets.Count == mainVm.Sheets.Count - 1 &&
+                mainVm.AdditionalSheets.All(item => item.Name != mainVm.SelectedSheet!.Name), "Weekly targets overlap");
             var config = new AiSettingsWindow(new AiSettingsViewModel(settings, clients), prefs) { Owner = main, ShowInTaskbar = false };
             config.Show(); config.UpdateLayout();
             Check(main.Title == AppBrand.ProductName && main.Icon is not null, "Main window branding is missing");
@@ -295,6 +336,31 @@ internal static class Program
         registrations.AddSingleton(options).AddSingleton(service).AddSingleton(settings).AddSingleton(preferences);
         registrations.AddSingleton<IWorkflowCheckpointStore>(new JsonWorkflowCheckpointStore(Path.Combine(root, "checkpoints")));
         using var services = registrations.BuildServiceProvider();
+        var weekly = new WeeklyDocumentWorkflow(new Workflow { Wait = false }, new ClosedXmlSpreadsheetReader(),
+            new JsonTemplateAnalysisCache(options), services.GetRequiredService<WorkflowRecoveryService>(),
+            services.GetRequiredService<IWorkflowCheckpointStore>());
+        var sample = Path.Combine(Directory.GetCurrentDirectory(), "OjtAssistant.Tests/TestData/OjtSample.xlsx");
+        var twoWeeks = Path.Combine(root, "two-weeks.xlsx");
+        using (var book = new ClosedXML.Excel.XLWorkbook(sample))
+        {
+            book.Worksheet("OJT_261130").CopyTo("OJT_261207");
+            book.SaveAs(twoWeeks);
+        }
+        var weeks = new[] { "OJT_261130", "OJT_261207" }.Select(name => new DocumentCreationViewModel(
+            weekly, new JsonMemoryStore(options), preferences, settings, twoWeeks, name) { WorkContent = name }).ToArray();
+        var batch = new DocumentCreationWindow(weeks, services.GetRequiredService<WorkbookPublisher>()) { ShowInTaskbar = false };
+        batch.Show();
+        await weeks[0].GenerateCommand.ExecuteAsync(null);
+        weeks[0].GeneratedFields.First().Value = "手動修正";
+        ((Button)batch.FindName("GenerateRemaining")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => weeks[1].GeneratedFields.Count > 0 && !weeks[1].IsBusy);
+        Check(weeks[0].GeneratedFields.First().Value == "手動修正" && batch.DataContext == weeks[1],
+            "Batch generation lost edits or selected the wrong week");
+        await CheckWorkbookRecoveryAsync(weeks, services, preferences, settings, twoWeeks);
+        weeks[1].WorkContent += "更新";
+        Check(!weeks[1].ExportCommand.CanExecute(null), "Stale draft still exportable");
+        batch.Close();
+        Console.WriteLine("PASS: weekly batch preserves hand edits and invalidates changed memo");
         var vm = new MainWindowViewModel(new ClosedXmlSpreadsheetReader(), services, settings);
         var owner = new OjtAssistant.Desktop.MainWindow(vm, services.GetRequiredService<AiSettingsViewModel>(), preferences);
         System.Windows.Application.Current.MainWindow = owner;
@@ -315,6 +381,7 @@ internal static class Program
                 using var workbook = new ClosedXML.Excel.XLWorkbook(path);
                 selectedName = new string('日', 31);
                 workbook.Worksheet(target).Name = selectedName;
+                workbook.Worksheet(selectedName).CopyTo("追加分");
                 workbook.SaveAs(copy);
                 path = copy;
             }
@@ -327,13 +394,15 @@ internal static class Program
                 vm.IsTemplateMode = true;
                 vm.SelectedSheet = vm.Sheets.Single(sheet => sheet.Name == selectedName);
                 await Until(() => !vm.IsMatching);
-                if (visit == 0 && file == "daily.xlsx")
+                if (visit == 0 && file is "daily.xlsx" or "test.xlsx")
                 {
                     vm.References.First().Selected = true;
                     await Until(() => !vm.IsMatching);
                 }
                 if (visit == 1 && file == "daily.xlsx")
                     Check(vm.References.Any(choice => choice.Selected), "Saved reference selection was lost");
+                if (file == "daily.xlsx")
+                    vm.AdditionalSheets.Single(item => item.Name == "追加分").Selected = true;
                 Check(vm.OpenDocumentCreationCommand.CanExecute(null), "Next disabled for " + file + " " + vm.GenerationMessage);
                 int reviews = 0, pages = 0;
                 var deadline = DateTime.UtcNow.AddSeconds(8);
@@ -349,6 +418,18 @@ internal static class Program
                         {
                             reviews++;
                             if (visit < 0) { review.Close(); continue; }
+                            if (file == "test.xlsx")
+                            {
+                                var fields = (DataGrid)review.FindName("Fields");
+                                review.UpdateLayout();
+                                var row = (DataGridRow)fields.ItemContainerGenerator.ContainerFromIndex(0);
+                                var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                                    BindingFlags.Instance | BindingFlags.NonPublic, null, [true], null)!;
+                                row.RaiseEvent(opening);
+                                Check(row.ToolTip is string preview && preview.Contains("再試験が必要"),
+                                    "Mapped example missing from local review");
+                                ((TemplateReviewWindow.Row)row.Item).Name = "TC-02 所見";
+                            }
                             Descendants<Button>(review).Single(button => button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
                         if (window is DocumentCreationWindow page)
@@ -357,6 +438,16 @@ internal static class Program
                             if (file == "daily.xlsx" && visit == 1)
                             {
                                 var work = (TextBox)page.FindName("WorkInput");
+                                var targets = (ComboBox)page.FindName("TargetSelector");
+                                Check(targets.Items.Count == 2 && targets.IsVisible, "Sheet switcher missing");
+                                work.Text = "first";
+                                targets.SelectedIndex = 1;
+                                Check(work.Text.Length == 0, "Memo leaked to second sheet");
+                                work.Text = "second";
+                                targets.SelectedIndex = 0;
+                                Check(work.Text == "first", "First memo lost");
+                                targets.SelectedIndex = 1;
+                                Check(work.Text == "second", "Second memo lost");
                                 work.Focus();
                                 Check(work.MoveFocus(new System.Windows.Input.TraversalRequest(
                                     System.Windows.Input.FocusNavigationDirection.Next)), "Keyboard cannot leave the memo");
@@ -368,9 +459,19 @@ internal static class Program
                 timer.Start();
                 try { await vm.OpenDocumentCreationCommand.ExecuteAsync(null); }
                 finally { timer.Stop(); }
-                Check(!vm.IsBusy && reviews == (visit <= 0 ? 1 : 0) && pages == (visit < 0 ? 0 : 1) &&
-                    analyzer.Calls == analysisCount + 1,
+                int targetsCount = file == "daily.xlsx" ? 2 : 1;
+                Check(!vm.IsBusy && reviews == (visit <= 0 ? targetsCount : 0) && pages == (visit < 0 ? 0 : 1) &&
+                    analyzer.Calls == analysisCount + targetsCount,
                     $"Unexpected review/creation/analysis count for {file}: {reviews}/{pages}/{analyzer.Calls - analysisCount}. {vm.GenerationMessage}");
+            }
+            if (file == "test.xlsx")
+            {
+                var saved = vm.SelectedCandidate!.Candidate!.Registration;
+                var confirmed = saved.Version.Definition.GetAllFields().Single();
+                Check(confirmed.Name == "TC-02 所見" &&
+                    saved.Bindings.Single().History.Single().Fields[confirmed.Id].Range == range,
+                    "Corrected meaning or historical mapping lost after reopen");
+                Console.WriteLine("PASS: local example, corrected field name and mapping reused without reanalysis");
             }
             if (file == "daily.xlsx")
             {
@@ -426,6 +527,122 @@ internal static class Program
         var started = System.Diagnostics.Stopwatch.StartNew();
         while (!ready()) { if (started.ElapsedMilliseconds > 5000) throw new TimeoutException(); await Task.Delay(20); }
     }
+    private sealed class ControlledLearning : IDocumentCreationWorkflow
+    {
+        public readonly List<Guid> Calls = [];
+        public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions, CancellationToken token = default)
+        {
+            Calls.Add(checkpoint.Draft.Id);
+            Started.TrySetResult();
+            try { await Release.Task.WaitAsync(token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Cancelled.TrySetResult();
+                throw;
+            }
+        }
+        public Task<WorkflowDraft?> GenerateAsync(MemoryScope scope, string path, string sheet, DateOnly date,
+            IReadOnlyList<string> work, string instructions, MemoryProcessingMode mode, Action sync, Action generate,
+            CancellationToken token) => throw new NotSupportedException();
+        public Task<WorkflowCheckpoint> ExportAsync(WorkflowDraft draft, IReadOnlyList<ApprovedFieldValue> fields,
+            string path, Action<string> published) => throw new NotSupportedException();
+    }
+
+    private static async Task CheckWorkbookRecoveryAsync(DocumentCreationViewModel[] weeks, IServiceProvider services,
+        UiPreferences preferences, AiSettings settings, string source)
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(DocumentCreationViewModel);
+        var store = services.GetRequiredService<IWorkflowCheckpointStore>();
+        var publisher = services.GetRequiredService<WorkbookPublisher>();
+        var memory = services.GetRequiredService<IMemoryStore>();
+        var workflow = new ControlledLearning();
+        DocumentCreationViewModel[] NewPages() => weeks.Select(w => new DocumentCreationViewModel(
+            workflow, memory, preferences, settings, source, w.TargetSheetName)).ToArray();
+        var pages = NewPages();
+        var window = new DocumentCreationWindow(pages, publisher) { ShowInTaskbar = false };
+        window.Show();
+        await Until(() => pages[0].LastMemorySave.Length > 0);
+        var connection = (string)type.GetMethod("ConnectionHash", flags)!.Invoke(pages[0], null)!;
+        var reviews = new List<SheetReview>();
+        foreach (var week in weeks)
+        {
+            var draft = (WorkflowDraft)type.GetField("_draft", flags)!.GetValue(week)!;
+            draft = draft with { SourceFileHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source))),
+                WeeklyProcessingMode = MemoryProcessingMode.ExternalAi };
+            await services.GetRequiredService<WorkflowRecoveryService>().SaveDraftAsync(draft);
+            var field = week.GeneratedFields.First(f => f.Position == new CellPosition(18, 7));
+            reviews.Add(new SheetReview(draft, [field.ToApprovedField()], connection));
+        }
+        var output = Path.ChangeExtension(source, "published.xlsx");
+        pages[0].IsBusy = true;
+        window.Close();
+        Check(window.IsVisible, "Closing must be blocked while writing the workbook");
+        var items = await publisher.PublishAsync(reviews, output, _ => { });
+        var work = (Task)type.GetMethod("CompletePagesAsync", flags)!.Invoke(pages[0], [pages, items])!;
+        await workflow.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(pages.All(p => p.OutputFilePath == output && type.GetField("_completedCheckpoint", flags)!.GetValue(p) != null),
+            "All pages must finish before the first learning request");
+        window.Close();
+        Check(!window.IsVisible, "Closing must be allowed after publication");
+        await workflow.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await work.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(workflow.Calls.Count == 1 && !pages.Any(p => p.CanRetryLearning) && File.Exists(output),
+            "Closing must stop subsequent learning without reporting failure or losing the workbook");
+        workflow.Release.SetResult();
+        // Reopening only one member must learn both, without turning single-sheet export into batch export.
+        workflow.Calls.Clear();
+        var one = NewPages()[0];
+        var single = new DocumentCreationWindow([one], publisher) { ShowInTaskbar = false };
+        single.Show();
+        await Until(() => one.LastMemorySave.Length > 0);
+        Check(workflow.Calls.ToHashSet().SetEquals(items.Select(i => i.Draft.Id)) && workflow.Calls.Count == 2 &&
+            type.GetField("pages", flags)!.GetValue(one) is null, "Single-sheet recovery omitted a member");
+        single.Close();
+
+        var waiting = new ControlledLearning();
+        var subset = new[] { weeks[0].TargetSheetName, "OJT_261214" }.Select(name =>
+            new DocumentCreationViewModel(waiting, memory, preferences, settings, source, name)).ToArray();
+        var partial = new DocumentCreationWindow(subset, publisher) { ShowInTaskbar = false };
+        partial.Show();
+        await waiting.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        partial.Close();
+        await waiting.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(waiting.Calls.Count == 1 && !(await store.LoadAsync(items[0].Draft.Scope, waiting.Calls[0]))!.LearningFailed,
+            "Close should cancel learning without failure or further requests");
+        workflow.Calls.Clear();
+        var selected = new[] { weeks[0].TargetSheetName, "OJT_261214" }.Select(name =>
+            new DocumentCreationViewModel(workflow, memory, preferences, settings, source, name)).ToArray();
+        var subsetWindow = new DocumentCreationWindow(selected, publisher) { ShowInTaskbar = false };
+        subsetWindow.Show();
+        await Until(() => selected[0].LastMemorySave.Length > 0);
+        Check(workflow.Calls.Count == 2 && workflow.Calls.ToHashSet().SetEquals(items.Select(i => i.Draft.Id)),
+            "Partial selection omitted an authorized member");
+        subsetWindow.Close();
+        Console.WriteLine("PASS: single and partial selection recover hidden members, close cancels active learning");
+        var failed = items[1];
+        await store.SaveAsync(failed with { LearningFailed = true, Revision = failed.Revision + 1 }, failed.Revision);
+        workflow.Calls.Clear();
+        var restored = NewPages();
+        var reopened = new DocumentCreationWindow(restored, publisher) { ShowInTaskbar = false };
+        reopened.Show();
+        await Until(() => restored[1].CanRetryLearning);
+        Check(!restored[0].CanRetryLearning && workflow.Calls.SequenceEqual([items[0].Draft.Id]), "Wrong automatic retry");
+        ((ComboBox)reopened.FindName("TargetSelector")).SelectedIndex = 1;
+        reopened.UpdateLayout();
+        var retry = Descendants<Button>(reopened).Single(b => b.Command == restored[1].RetryLearningCommand);
+        Check(retry.IsVisible, "Retry is not visible");
+        ((System.Windows.Automation.Provider.IInvokeProvider)new System.Windows.Automation.Peers.ButtonAutomationPeer(retry)
+            .GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
+        await Until(() => !restored[1].CanRetryLearning && !restored[1].IsBusy);
+        Check(workflow.Calls.SequenceEqual([items[0].Draft.Id, failed.Draft.Id]), "Retry affected another page");
+        reopened.Close();
+        Console.WriteLine("PASS: all pages completed before learning, reopen and independent weekly retry");
+    }
+
     private sealed class Workflow : IDocumentWorkflowService
     {
         public bool Wait = true;
@@ -449,6 +666,44 @@ internal static class Program
         }
         public Task<SpreadsheetWriteResult> ExportAsync(WorkflowExportRequest request, CancellationToken token) => throw new NotSupportedException();
     }
+#pragma warning disable OPENAI001
+    private static async Task CheckUnauthorizedRetryAsync(AiSettings settings, IHttpClientFactory clients, Handler handler)
+    {
+        using var unauthorized = new UnauthorizedHandler();
+        using var http = new HttpClient(unauthorized);
+        var sdk = new OpenAI.Responses.ResponsesClient(new System.ClientModel.ApiKeyCredential("test"),
+            new OpenAI.Responses.ResponsesClientOptions
+            {
+                Endpoint = new Uri("https://example.invalid/v1"),
+                Transport = new System.ClientModel.Primitives.HttpClientPipelineTransport(http)
+            });
+        Func<ChatGptTokens, string, IAiProvider> create = (tokens, model) => new ChatGptProvider(tokens, model, sdk);
+        var type = typeof(AiSettings).Assembly.GetType("OjtAssistant.Desktop.Configuration.RefreshingChatGptProvider")!;
+        var provider = (IAiProvider)Activator.CreateInstance(type, new ChatGptSession(settings, clients), settings, create)!;
+        var before = handler.Refreshes;
+        try
+        {
+            await provider.GenerateAsync(new AiRequest { Messages = [new(AiRole.User, "test")] });
+            throw new InvalidOperationException("Unexpected 401 success");
+        }
+        catch (System.ClientModel.ClientResultException error) when (error.Status == 401) { }
+        Check(unauthorized.Calls == 2 && handler.Refreshes == before + 1 && settings.IsChatGptSignedIn,
+            "401 must refresh once, retry once and preserve the session");
+        Console.WriteLine("PASS: repeated 401 triggers exactly one refresh and one retry");
+    }
+#pragma warning restore OPENAI001
+
+    private sealed class UnauthorizedHandler : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                { Content = new StringContent("""{"error":{"message":"unauthorized"}}""", Encoding.UTF8, "application/json") });
+        }
+    }
+
     private sealed class Factory(Handler handler) : IHttpClientFactory
     { public HttpClient CreateClient(string name) => new(handler, disposeHandler: false); }
     private sealed class Handler : HttpMessageHandler

@@ -56,9 +56,7 @@ public sealed class MemoryDocumentImporter
 
         var imported = source.Entries
             .Where(entry =>
-                entry.Status == MemoryStatus.Confirmed &&
-                entry.Sensitivity !=
-                    MemorySensitivity.Restricted)
+                entry.Status == MemoryStatus.Confirmed)
             .Select(entry => entry with
             {
                 Id = Guid.NewGuid(),
@@ -68,12 +66,6 @@ public sealed class MemoryDocumentImporter
                 Source = MemorySource.Imported,
 
                 Status = MemoryStatus.PendingReview,
-
-                Sensitivity =
-                    entry.Sensitivity <
-                        MemorySensitivity.Internal
-                    ? MemorySensitivity.Internal
-                    : entry.Sensitivity,
 
                 SourceReference = null,
                 TemplateRegistrationId = null,

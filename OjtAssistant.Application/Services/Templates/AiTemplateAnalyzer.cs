@@ -1,5 +1,6 @@
 ﻿using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.Templates;
+using OjtAssistant.Core.Models.AI;
 
 namespace OjtAssistant.Application.Services.Templates;
 
@@ -46,7 +47,7 @@ public sealed class AiTemplateAnalyzer
             new TemplateDefinitionParser(settings);
 
         _validator =
-            new TemplateDefinitionValidator(settings);
+            new TemplateDefinitionValidator();
     }
 
     public async Task<TemplateDefinition> AnalyzeAsync(
@@ -70,26 +71,36 @@ public sealed class AiTemplateAnalyzer
 
         // AIへの分析要求を生成する
         var aiRequest =
-            _promptBuilder.Build(request, context);
+            _promptBuilder.Build(request, context, compactText: true);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // AIによるテンプレート分析を実行する
-        var response = await _aiProvider.GenerateAsync(
-                aiRequest,
-                cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            return await AnalyzeRequestAsync(aiRequest).ConfigureAwait(false);
+        }
+        catch (TemplateAnalysisException error) when (request.StructureOnlyReferences && error.EvidenceInvalid)
+        {
+            return await AnalyzeRequestAsync(new AiRequest
+            {
+                RequireJson = aiRequest.RequireJson, MaxOutputTokens = aiRequest.MaxOutputTokens,
+                Temperature = aiRequest.Temperature,
+                Messages =
+                [
+                    .. aiRequest.Messages,
+                    new(AiRole.User, "前回の構造根拠を確認できませんでした。存在する座標、シート名、図形IDだけを用いて、定義全体を返してください。")
+                ]
+            }).ConfigureAwait(false);
+        }
 
-        cancellationToken.ThrowIfCancellationRequested();
-
-        // 分析結果をテンプレート定義に変換する
-        var definition =
-            _parser.Parse(response.Content);
-
-        // テンプレート定義の妥当性を検証する
-        _validator.Validate(definition, request);
-
-        return definition;
+        async Task<TemplateDefinition> AnalyzeRequestAsync(AiRequest payload)
+        {
+            var response = await _aiProvider.GenerateAsync(payload, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var definition = _parser.Parse(response.Content);
+            _validator.Validate(definition, request);
+            return definition;
+        }
     }
 
     /// <summary>
@@ -115,9 +126,6 @@ public sealed class AiTemplateAnalyzer
 
         ArgumentOutOfRangeException.ThrowIfLessThan(
             options.MaxResponseCharacters, 1);
-
-        ArgumentOutOfRangeException.ThrowIfLessThan(
-            options.MaxFields, 1);
 
         ArgumentOutOfRangeException.ThrowIfLessThan(
             options.MaxOutputTokens, 1);

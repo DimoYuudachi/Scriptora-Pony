@@ -1,5 +1,7 @@
 ﻿using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net;
+using System.Text.Json;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.AI;
 
@@ -59,10 +61,12 @@ public sealed class OpenAiCompatibleProvider
 
             if (!response.IsSuccessStatusCode)
             {
+                bool capacity = response.StatusCode == HttpStatusCode.RequestEntityTooLarge ||
+                    (response.StatusCode == HttpStatusCode.BadRequest && await IsContextLimitAsync(response.Content, cancellationToken));
                 throw new AiProviderException(
                     $"AI通信に失敗しました。" +
                     $" HTTP {(int)response.StatusCode}",
-                    response.StatusCode);
+                    response.StatusCode, capacity ? new AiCapacityException("AIの入力上限に達しました。") : null);
             }
 
             string json = await response.Content
@@ -86,6 +90,19 @@ public sealed class OpenAiCompatibleProvider
                 "AI通信がタイムアウトしました。",
                 innerException: ex);
         }
+    }
+
+    private static async Task<bool> IsContextLimitAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("error", out var error) &&
+                error.ValueKind == JsonValueKind.Object && error.TryGetProperty("code", out var code) &&
+                code.ValueKind == JsonValueKind.String && code.GetString() == "context_length_exceeded";
+        }
+        catch (JsonException) { return false; }
     }
 
     /// <summary>

@@ -34,6 +34,8 @@ progress.md
 !/docs/experiments/phase0/samples/goals.xlsx
 !/docs/experiments/phase0/samples/ojt.xlsx
 !/docs/experiments/phase0/samples/test.xlsx
+!/docs/experiments/phase6/delivery.xlsx
+!/docs/experiments/phase6/inspection.xlsx
 *.xls
 *.xlsm
 *.xlsb

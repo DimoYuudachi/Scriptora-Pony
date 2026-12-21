@@ -65,34 +65,43 @@ public sealed class ClosedXmlSpreadsheetWriter
 
             sourceStream.Position = 0;
 
-            using var workbook =
-                new XLWorkbook(sourceStream);
-
-            // 全項目を検証してから書き込む
-            ValidateOperations(
-                workbook,
-                plan,
-                cancellationToken);
-
-            foreach (var operation in plan.Operations)
+            if (plan.CopyWithoutChanges)
             {
+                using var destination = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                sourceStream.CopyTo(destination);
+            }
+            else
+            {
+                using var workbook =
+                    new XLWorkbook(sourceStream);
+
+                // 全項目を検証してから書き込む
+                ValidateOperations(
+                    workbook,
+                    plan,
+                    cancellationToken);
+
+                foreach (var operation in plan.Operations)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var worksheet = workbook.Worksheet(
+                        operation.SheetName);
+
+                    var cell = worksheet.Cell(
+                        operation.Position.Row,
+                        operation.Position.Column);
+
+                    // 数式として解釈せず、文字列として保存する
+                    cell.Value = XLCellValue.FromObject(
+                        TemplateCellValue.ToNative(operation.Value, operation.DataType));
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var worksheet = workbook.Worksheet(
-                    operation.SheetName);
-
-                var cell = worksheet.Cell(
-                    operation.Position.Row,
-                    operation.Position.Column);
-
-                // 数式として解釈せず、文字列として保存する
-                cell.Value = XLCellValue.FromObject(
-                    TemplateCellValue.ToNative(operation.Value, operation.DataType));
+                workbook.SaveAs(temporaryPath);
+                WorksheetDrawingPreserver.Restore(sourceStream, temporaryPath, cancellationToken);
             }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            workbook.SaveAs(temporaryPath);
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -163,8 +172,7 @@ public sealed class ClosedXmlSpreadsheetWriter
                 "出力先のファイルが既に存在します。");
         }
 
-        if (plan.Operations.Count == 0 ||
-            plan.Operations.Count > 10000)
+        if ((plan.Operations.Count == 0) != plan.CopyWithoutChanges)
         {
             throw new InvalidDataException(
                 "書き込み操作数が正しくありません。");

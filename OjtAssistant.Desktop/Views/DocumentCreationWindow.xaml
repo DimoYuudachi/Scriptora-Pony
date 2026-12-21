@@ -17,6 +17,10 @@
             <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
                 <DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
             </Style.Triggers></Style></StackPanel.Style>
+            <DockPanel x:Name="SheetBar" Visibility="Collapsed" Margin="0,0,0,6">
+                <Button DockPanel.Dock="Right" x:Name="GenerateRemaining" Content="{StaticResource Sheets.Generate}" Click="OnGenerateRemaining"/>
+                <ComboBox x:Name="TargetSelector" DisplayMemberPath="TargetSheetName" SelectionChanged="OnSheetChanged"/>
+            </DockPanel>
             <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding Questions}"><ItemsControl.ItemTemplate><DataTemplate>
                     <DockPanel Margin="0,0,0,4"><TextBlock Text="{Binding Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -69,7 +73,7 @@
             </StackPanel>
             <Grid Grid.Row="1" MinHeight="200">
                 <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <DataGrid Grid.RowSpan="2" x:Name="ResultsTable" ItemsSource="{Binding GeneratedFields}" AutoGenerateColumns="False"
+                <DataGrid Grid.RowSpan="2" x:Name="ResultsTable" IsReadOnly="{Binding IsBusy}" ItemsSource="{Binding GeneratedFields}" AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False" HeadersVisibility="Column"
                           GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource Brush.DisabledFill}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="2"
                           Background="White" RowBackground="White" AlternatingRowBackground="{StaticResource Brush.Cream}" RowHeaderWidth="0" ColumnHeaderHeight="38"

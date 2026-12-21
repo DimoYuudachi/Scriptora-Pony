@@ -66,7 +66,8 @@ public sealed class MemorySnapshotValidator
         {
             if (analysis is null || string.IsNullOrWhiteSpace(analysis.SourceId) ||
                 !sourceIds.Add(analysis.SourceId) || analysis.ContentHash is not { Length: 64 } ||
-                !analysis.ContentHash.All(Uri.IsHexDigit) || string.IsNullOrWhiteSpace(analysis.AnalyzerVersion) ||
+                !analysis.ContentHash.All(Uri.IsHexDigit) ||
+                (analysis.DependencyHash is not null && !IsHash(analysis.DependencyHash)) || string.IsNullOrWhiteSpace(analysis.AnalyzerVersion) ||
                 analysis.Revision < 1 || analysis.UpdatedAt == default || analysis.EntryIds is null ||
                 analysis.EntryIds.Distinct().Count() != analysis.EntryIds.Count || analysis.EntryIds.Any(id => !memoryIds.Contains(id)))
                 throw new MemoryValidationException("記憶の分析履歴が正しくありません。");

@@ -14,6 +14,8 @@ namespace OjtAssistant.Application.Services.Memory;
 /// <summary>Synchronizes changed reports only. Copy lineage is explicit, never inferred from a filename.</summary>
 public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryLearningService learning, int reportBatchSize = 1)
 {
+    internal static string ExportId(Guid draftId) => "export:" + draftId;
+
     public async Task<string> ResolveDocumentIdAsync(MemoryScope scope, string path, CancellationToken cancellationToken = default)
     {
         var id = MemoryDocumentIdentity.FromPath(path);
@@ -124,8 +126,11 @@ public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryL
         if (checkpoint.Draft.TemplateContext is not null || !checkpoint.IsCompleted || string.IsNullOrWhiteSpace(checkpoint.OutputFilePath))
             throw new InvalidOperationException("出力が完了していません。");
         var scope = checkpoint.Draft.Scope;
-        var jobId = "export:" + checkpoint.Draft.Id;
+        var jobId = ExportId(checkpoint.Draft.Id);
         if ((await store.LoadAsync(scope, cancellationToken))?.Analyses.Any(record => record.SourceId == jobId) == true) return;
+        if (checkpoint.Publication is not null &&
+            await DocumentWorkflowService.CalculateHashAsync(checkpoint.OutputFilePath, cancellationToken) != checkpoint.PublishedOutputHash)
+            throw new InvalidDataException("Published workbook changed.");
         await RegisterCopyAsync(scope, checkpoint.Draft.SourceFilePath, checkpoint.OutputFilePath, cancellationToken);
         var document = await Task.Run(() => reader.Read(checkpoint.OutputFilePath), cancellationToken);
         await SynchronizeAsync(document, checkpoint.OutputFilePath, checkpoint.Draft.Generation.TargetDate.AddDays(1), scope, cancellationToken);
@@ -155,7 +160,7 @@ public sealed class WeeklyHistoryMemoryService(IMemoryStore store, SourceMemoryL
         var docId = await ResolveDocumentIdAsync(scope, path, cancellationToken);
         var jobs = await checkpoints.ListAsync(scope, cancellationToken);
         var recovery = new WorkflowRecoveryService(checkpoints);
-        foreach (var job in jobs.Where(job => job.Draft.TemplateContext is null && (job.Draft.Generation.TargetDate < cutoff ||
+        foreach (var job in jobs.Where(job => job.Publication is null && job.Draft.TemplateContext is null && (job.Draft.Generation.TargetDate < cutoff ||
                      (job.Draft.Generation.TargetDate == cutoff && job.PendingOutputHash is not null)))
                  .OrderBy(job => job.UpdatedAt))
         {

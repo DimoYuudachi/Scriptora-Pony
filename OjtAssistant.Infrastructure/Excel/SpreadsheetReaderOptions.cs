@@ -9,7 +9,7 @@ public sealed class SpreadsheetReaderOptions
 
     public bool IncludeStyledEmptyCells { get; init; } = true;
 
-    public int MaxCellsPerSheet { get; init; } = 100_000;
+    public int? MaxCellsPerSheet { get; init; }
 
-    public int MaxTotalCells { get; init; } = 500_000;
+    public int? MaxTotalCells { get; init; }
 }

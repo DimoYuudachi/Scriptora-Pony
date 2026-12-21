@@ -20,5 +20,7 @@ public sealed record WorkflowExportRequest
         init;
     } = Array.Empty<ApprovedFieldValue>();
 
+    public bool EmptyReviewConfirmed { get; init; }
+
     public bool AllowOverwriteExistingCells { get; init; }
 }

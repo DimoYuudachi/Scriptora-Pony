@@ -28,6 +28,141 @@ public sealed class TemplateMemoryTests : IDisposable
     private JsonMemoryStore Disk => new(_options);
     private ITemplateRegistry Registry => new JsonTemplateRegistry(_options);
 
+    [Theory]
+    [InlineData("label")]
+    [InlineData("rule")]
+    [InlineData("drawing")]
+    public async Task CrossBatchDependencyRequiresNewReviewEvenWhenBodyIsIdentical(string change)
+    {
+        TemplateLearningRequest Make(bool changed) => Request(new DocumentSheet
+        {
+            Name = "Earlier", UsedRange = Layout,
+            Cells = [.. Sheet("Earlier", "mapped", label: changed && change == "label" ? "New label" : "Label").Cells,
+                new() { Position = new(1, 2), DataType = CellDataType.Text, DisplayText = "body" },
+                new() { Position = new(3, 3), DataType = CellDataType.Text, DisplayText = new string('x', 14000) }],
+            DrawingTexts = [new(7, "Units", changed && change == "drawing" ? "litres" : "kg")]
+        });
+        var initial = Make(false);
+        TemplateEvidenceReference[] evidence = [new(TemplateEvidenceKind.HistoricalLayout, "Earlier", null, 7)];
+        var first = await ApproveAsync(initial, evidence: evidence);
+        var provider = new ContextProvider();
+        var service = new TemplateBatchMemoryReviewService(Disk, Registry,
+            new(new JsonTemplateLearningBatchStore(_options), Disk, () => provider));
+        var review = await service.PrepareAsync(initial, first, default);
+        var item = Assert.Single(review.Candidates);
+        var field = first.Version.Definition.GetAllFields().Single().Id;
+        await review.ApplyAsync([new(item.Id, 0, true, TemplateMemoryUse.FieldRule, FieldId: field)], default);
+        Assert.Empty((await service.PrepareAsync(initial, first, default)).Candidates);
+        var before = (await Disk.LoadAsync(Scope))!;
+        var edited = Make(true);
+        var next = change == "rule"
+            ? await ApproveAsync(edited, first.Version, id: field, instructions: "round up", evidence: evidence)
+            : await RebindAsync(edited, first.Version);
+        var updated = await service.PrepareAsync(edited, next, default);
+        Assert.True(updated.HasRemovals);
+        Assert.Equal("body", Assert.Single(updated.Candidates).Evidence);
+        Assert.Equal(2, provider.BodyRequests.Count);
+        Assert.Contains("kg", provider.BodyRequests[0]);
+        Assert.Contains(change switch { "rule" => "round up", "label" => "New label", _ => "litres" }, provider.BodyRequests[1]);
+        Assert.Equal(before.Version, (await Disk.LoadAsync(Scope))!.Version);
+        await updated.ApplyAsync([], default);
+        Assert.Empty((await Disk.LoadAsync(Scope))!.Entries);
+    }
+
+    private sealed class ContextProvider : IAiProvider
+    {
+        public List<string> BodyRequests { get; } = [];
+        public Task<AiResponse> GenerateAsync(AiRequest request, CancellationToken cancellationToken = default)
+        {
+            var payload = request.Messages[^1].Content;
+            using var json = JsonDocument.Parse(payload);
+            var root = json.RootElement;
+            var sources = root.GetProperty("sources").EnumerateArray().ToArray();
+            var body = sources.SingleOrDefault(source => source.GetProperty("text").GetString() == "body");
+            if (body.ValueKind == JsonValueKind.Undefined)
+                return Task.FromResult(new AiResponse { Content = """{"suggestions":[]}""" });
+            Assert.DoesNotContain(sources, source => source.GetProperty("kind").GetString() == "Drawing");
+            Assert.DoesNotContain("mapped", payload);
+            BodyRequests.Add(payload);
+            var suggestion = new { sourceId = body.GetProperty("id"), kind = "FieldRule", title = "Unit",
+                content = "Write the unit", suggestedFieldId = root.GetProperty("fields")[0].GetProperty("id") };
+            return Task.FromResult(new AiResponse { Content = JsonSerializer.Serialize(new { suggestions = new[] { suggestion } }) });
+        }
+    }
+
+    [Fact]
+    public async Task ExactLegacyObservationUpgradesWithoutRelearningOrChangingApproval()
+    {
+        var request = Request(Sheet("Earlier", "old text"));
+        var registration = await ApproveAsync(request);
+        var version = registration.Version;
+        var provider = new Provider { Reply = (_, id, _) => Candidates(id, "StableFact") };
+        var service = Synchronizer(Disk, provider);
+        var entry = Assert.Single((await service.SynchronizeAsync(request, version.TemplateId, ObserverId)).Entries);
+        var confirmed = await Access(Disk).ReviewAsync(Scope, version.TemplateId, entry.Id, entry.Revision,
+            true, TemplateMemoryUse.StableFact);
+        var fields = TemplateMemoryCompatibility.Fields(version);
+        var field = version.Definition.GetAllFields().Single();
+        var hash = TemplateMemoryCompatibility.Hash(new
+        {
+            Analyzer = "template-memory-v1", Date = (DateOnly?)null,
+            Mapping = registration.Bindings.Single().History.Single().Fields.Select(pair =>
+                new { pair.Key, pair.Value, Field = fields[pair.Key] }),
+            Inputs = new[] { new { FieldId = field.Id, Name = field.Name, Text = "old text" } }
+        });
+        var legacy = confirmed.Analyses.Single() with { DependencyHash = null, ContentHash = hash, InputHash = hash };
+        await Disk.SaveAsync(confirmed with { Analyses = [legacy],
+            AnalyzedSourceObservations = confirmed.AnalyzedSourceObservations.ToDictionary(item => item.Key, _ => hash) },
+            confirmed.Version, "Legacy observation");
+        var result = await service.SynchronizeAsync(request, version.TemplateId, ObserverId);
+        Assert.Single(provider.Inputs);
+        Assert.NotNull(Assert.Single(result.Analyses).DependencyHash);
+        Assert.Equal(entry.Id, Assert.Single(result.Entries).Id);
+        Assert.Equal(TemplateMemoryUse.StableFact, result.Entries.Single().TemplateMemory!.Grant!.Use);
+    }
+
+    [Fact]
+    public async Task UnchangedBodyWithNewConfirmedLabelInvalidatesDerivedSuggestionAndGrant()
+    {
+        var original = Request(Sheet("Earlier", "same body"));
+        var registration = await ApproveAsync(original);
+        var provider = new Provider { Reply = (_, id, _) => Candidates(id, "FieldRule") };
+        var service = new TemplateHistoryMemoryService(Disk, Learning(),
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()), new JsonTemplateLearningBatchStore(_options));
+        var id = registration.Version.TemplateId;
+        var entry = Assert.Single((await service.SynchronizeAsync(original, id, ObserverId)).Entries);
+        await Access(Disk).ReviewAsync(Scope, id, entry.Id, entry.Revision, true, TemplateMemoryUse.FieldRule);
+        var edited = Request(Sheet("Earlier", "same body", label: "Changed label"));
+        await RebindAsync(edited, registration.Version);
+        var result = await service.SynchronizeAsync(edited, id, ObserverId);
+        Assert.Equal(2, provider.Inputs.Count);
+        var replacement = Assert.Single(result.Entries);
+        Assert.NotEqual(entry.Id, replacement.Id);
+        Assert.Null(replacement.TemplateMemory!.Grant);
+        Assert.Equal(MemoryStatus.PendingReview, replacement.Status);
+    }
+
+    [Fact]
+    public async Task MappedCapacityRestoresTheCompletedHalfAfterInterruption()
+    {
+        var request = Request(Sheet("Earlier", "ab📘xyz"));
+        var version = (await ApproveAsync(request)).Version;
+        TemplateHistoryMemoryService Service(Provider provider) => new(Disk, Learning(),
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()), new JsonTemplateLearningBatchStore(_options));
+        var first = new Provider { Reply = (text, id, _) => text switch
+        {
+            "ab📘xyz" => throw new AiCapacityException("capacity"),
+            "ab" => Candidates(id, "StableFact"),
+            _ => throw new IOException("interrupted")
+        } };
+        await Assert.ThrowsAsync<IOException>(() => Service(first).SynchronizeAsync(request, version.TemplateId, ObserverId));
+        Assert.Null(await Disk.LoadAsync(Scope));
+        var retry = new Provider();
+        var result = await Service(retry).SynchronizeAsync(request, version.TemplateId, ObserverId);
+        Assert.Equal("📘xyz", Assert.Single(retry.Inputs));
+        Assert.Equal(2, result.Entries.Count);
+    }
+
     [Fact]
     public async Task ClassificationConfirmationAndPermissionsAreIndependentAndPayloadExcludesEvidence()
     {
@@ -59,6 +194,30 @@ public sealed class TemplateMemoryTests : IDisposable
         Assert.Empty(await access.ReadAsync(query, version.TemplateId, TemplateMemoryUse.WritingStyle));
         Assert.Empty(await Retriever(Disk).RetrieveAsync(query with { TemplateRegistrationId = version.TemplateId }));
         Assert.Empty(await Retriever(Disk).RetrieveAsync(query));
+    }
+
+    [Fact]
+    public async Task BulkReviewCommitsAllChoicesTogetherAndRejectsAStaleBatch()
+    {
+        var request = Request(Sheet("Earlier", "source"));
+        var version = (await ApproveAsync(request)).Version;
+        var provider = new Provider { Reply = (_, id, _) => Candidates(id, "StableFact", "WritingStyle") };
+        var snapshot = await Synchronizer(Disk, provider).SynchronizeAsync(request, version.TemplateId, ObserverId);
+        var fact = snapshot.Entries.Single(entry => entry.TemplateMemory!.Kind == TemplateMemoryKind.StableFact);
+        var style = snapshot.Entries.Single(entry => entry.TemplateMemory!.Kind == TemplateMemoryKind.WritingStyle);
+        var access = Access(Disk);
+        var approveFact = new TemplateMemoryReviewChoice(fact.Id, fact.Revision, true, TemplateMemoryUse.StableFact);
+        var approveStyle = new TemplateMemoryReviewChoice(style.Id, style.Revision, true, TemplateMemoryUse.WritingStyle);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => access.ReviewAsync(Scope, version.TemplateId,
+            [approveFact, approveStyle with { ExpectedRevision = style.Revision + 1 }]));
+        Assert.Equal(snapshot.Version, (await Disk.LoadAsync(Scope))!.Version);
+        Assert.Empty(await access.ReadAsync(Query(), version.TemplateId, TemplateMemoryUse.StableFact));
+
+        var saved = await access.ReviewAsync(Scope, version.TemplateId, [approveFact, approveStyle]);
+        Assert.Equal(snapshot.Version + 1, saved.Version);
+        Assert.Single(await Access(Disk).ReadAsync(Query(), version.TemplateId, TemplateMemoryUse.StableFact));
+        Assert.Single(await Access(Disk).ReadAsync(Query(), version.TemplateId, TemplateMemoryUse.WritingStyle));
     }
 
     [Fact]
@@ -162,20 +321,114 @@ public sealed class TemplateMemoryTests : IDisposable
         var service = Synchronizer(disk, provider);
         var first = await service.SynchronizeAsync(request, version.TemplateId, ObserverId);
         Assert.Equal(2, provider.Inputs.Count);
-        Assert.Equal(1, disk.Writes);
+        Assert.Equal(2, disk.Writes);
         Assert.Equal(2, first.Analyses.Count);
         Assert.Equal(first.Version, (await service.SynchronizeAsync(request, version.TemplateId, ObserverId)).Version);
         Assert.Equal(2, provider.Inputs.Count);
-        Assert.Equal(1, disk.Writes);
+        Assert.Equal(2, disk.Writes);
 
         var changed = Request(Sheet("Earlier", "changed"), Sheet("Other", "two"), Sheet("Added", "three"));
         await RebindAsync(changed, version);
         var second = await service.SynchronizeAsync(changed, version.TemplateId, ObserverId);
         Assert.Equal(new[] { "one", "two", "changed", "three" }, provider.Inputs);
-        Assert.Equal(2, disk.Writes);
+        Assert.Equal(4, disk.Writes);
         Assert.Equal(3, second.Analyses.Count);
         Assert.Equal(2, second.Analyses.Single(record => record.TemplateSource!.SheetName == "Earlier").Revision);
         Assert.Equal(1, second.Analyses.Single(record => record.TemplateSource!.SheetName == "Other").Revision);
+    }
+
+    [Fact]
+    public async Task ReopenResumesAfterTheLastCommittedHistoricalSheet()
+    {
+        var request = Request(Sheet("First", "first"), Sheet("Second", "second"), Sheet("Last", "last"));
+        var version = (await ApproveAsync(request)).Version;
+        var interrupted = new Provider
+        {
+            Reply = (text, id, _) => text == "second" ? throw new IOException() : Candidates(id, "HistoricalEvent")
+        };
+        await Assert.ThrowsAsync<IOException>(() =>
+            Synchronizer(Disk, interrupted).SynchronizeAsync(request, version.TemplateId, ObserverId));
+        var committed = Assert.Single((await Disk.LoadAsync(Scope))!.Analyses);
+        Assert.Equal("First", committed.TemplateSource!.SheetName);
+
+        var resumed = new Provider();
+        var snapshot = await Synchronizer(Disk, resumed).SynchronizeAsync(request, version.TemplateId, ObserverId);
+        Assert.Equal(new[] { "second", "last" }, resumed.Inputs);
+        Assert.Equal(3, snapshot.Analyses.Count);
+        Assert.Equal(committed.EntryIds, snapshot.Analyses.Single(record => record.SourceId == committed.SourceId).EntryIds);
+    }
+
+    [Fact]
+    public async Task MappedHistoryResumesWithinAPageWithoutPublishingPartialMemory()
+    {
+        string text = new string('a', 2000) + new string('b', 2000) + "tail";
+        var request = Request(Sheet("Earlier", text));
+        var version = (await ApproveAsync(request)).Version;
+
+        TemplateHistoryMemoryService Create(Provider provider) =>
+            new(Disk, Learning(), () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()),
+                new JsonTemplateLearningBatchStore(_options));
+        var failed = new Provider
+        {
+            Reply = (input, id, _) => input.StartsWith('b') ? throw new IOException() : Candidates(id, "HistoricalEvent")
+        };
+        await Assert.ThrowsAsync<IOException>(() => Create(failed).SynchronizeAsync(request, version.TemplateId, ObserverId));
+        Assert.Null(await Disk.LoadAsync(Scope));
+
+        var resumed = new Provider();
+        var snapshot = await Create(resumed).SynchronizeAsync(request, version.TemplateId, ObserverId);
+        Assert.Equal(new[] { new string('b', 2000), "tail" }, resumed.Inputs);
+        Assert.Single(snapshot.Analyses);
+        Assert.Equal(3, snapshot.Entries.Count);
+    }
+
+    [Fact]
+    public async Task EditingOneFragmentReusesOtherBatchesAndRetainsTheirApprovedMemory()
+    {
+        string stable = new string('a', 2000);
+        var original = Request(Sheet("Earlier", stable + "old"));
+        var version = (await ApproveAsync(original)).Version;
+        var provider = new Provider { Reply = (_, id, _) => Candidates(id, "StableFact") };
+        var service = new TemplateHistoryMemoryService(Disk, Learning(),
+            () => new AiMemoryExtractor(provider, new MemoryCandidateValidator()), new JsonTemplateLearningBatchStore(_options));
+        var before = await service.SynchronizeAsync(original, version.TemplateId, ObserverId);
+        var retained = before.Entries.Single(entry => entry.Evidence == stable);
+        var replaced = before.Entries.Single(entry => entry.Evidence == "old");
+        await Access(Disk).ReviewAsync(Scope, version.TemplateId, [
+            new(retained.Id, retained.Revision, true, TemplateMemoryUse.StableFact),
+            new(replaced.Id, replaced.Revision, true, TemplateMemoryUse.StableFact)
+        ]);
+
+        var after = await service.SynchronizeAsync(Request(Sheet("Earlier", stable + "new")), version.TemplateId, ObserverId);
+        Assert.Equal(new[] { stable, "old", "new" }, provider.Inputs);
+        Assert.DoesNotContain(after.Entries, entry => entry.Id == replaced.Id);
+        Assert.Equal(retained.Id, Assert.Single(await Access(Disk).ReadAsync(Query(), version.TemplateId,
+            TemplateMemoryUse.StableFact)).Id);
+        Assert.Equal(MemoryStatus.PendingReview, after.Entries.Single(entry => entry.Evidence == "new").Status);
+    }
+
+    [Theory]
+    [InlineData(29)]
+    [InlineData(30)]
+    [InlineData(31)]
+    public async Task EntireLongHistoricalFieldAndAllCandidatesArePreserved(int count)
+    {
+        string text = new string('a', 1999) + "📘" + new string('b', 2500) + "tail";
+        var request = Request(Sheet("Earlier", text));
+        var version = (await ApproveAsync(request)).Version;
+        var provider = new Provider
+        {
+            Reply = (fragment, fieldId, _) => JsonSerializer.Serialize(new
+            {
+                candidates = Enumerable.Range(0, count).Select(i => new { fieldId, kind = "HistoricalEvent",
+                    title = "Title", content = $"Fragment {fragment[0]} candidate {i}" })
+            })
+        };
+        var snapshot = await Synchronizer(Disk, provider).SynchronizeAsync(request, version.TemplateId, ObserverId);
+        Assert.Equal(text, string.Concat(provider.Inputs));
+        Assert.Equal(3, provider.Inputs.Count);
+        Assert.Equal(3 * count, snapshot.Entries.Count);
+        Assert.Contains(snapshot.Entries, entry => entry.Evidence!.EndsWith("tail", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -439,7 +692,8 @@ public sealed class TemplateMemoryTests : IDisposable
             () => throw new InvalidOperationException("Template analysis should not be called.")), Registry);
 
     private Task<TemplateRegistration> ApproveAsync(TemplateLearningRequest request, TemplateVersion? latest = null,
-        CellRange? range = null, string id = "temporary", string name = "Input", string instructions = "")
+        CellRange? range = null, string id = "temporary", string name = "Input", string instructions = "",
+        IReadOnlyList<TemplateEvidenceReference>? evidence = null)
     {
         var targetRange = range ?? Entry;
         var definition = new TemplateDefinition
@@ -447,7 +701,7 @@ public sealed class TemplateMemoryTests : IDisposable
             Name = "Test", TargetSheetName = "Target", ReferenceSheetNames = request.Analysis.ReferenceSheetNames,
             Sections = [new TemplateSection { Id = "section", Name = "Section", Fields = [new TemplateField
             {
-                Id = id, Name = name, Range = targetRange, Instructions = instructions
+                Id = id, Name = name, Range = targetRange, Instructions = instructions, Evidence = evidence
             }] }]
         };
         return Learning().ApproveAsync(request, definition, new Dictionary<string, FieldCondition>(),
@@ -480,12 +734,12 @@ public sealed class TemplateMemoryTests : IDisposable
             }
         });
 
-    private static DocumentSheet Sheet(string name, string? value, CellRange? range = null) => new()
+    private static DocumentSheet Sheet(string name, string? value, CellRange? range = null, string label = "Label") => new()
     {
         Name = name, UsedRange = Layout,
         Cells =
         [
-            new DocumentCell { Position = new(1, 1), DataType = CellDataType.Text, DisplayText = "Label" },
+            new DocumentCell { Position = new(1, 1), DataType = CellDataType.Text, DisplayText = label },
             new DocumentCell { Position = (range ?? Entry).Start, DataType = value is null ? CellDataType.Empty : CellDataType.Text,
                 RawValue = value ?? "", DisplayText = value ?? "" }
         ]

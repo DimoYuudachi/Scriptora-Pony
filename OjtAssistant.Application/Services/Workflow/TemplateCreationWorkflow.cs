@@ -14,6 +14,8 @@ public sealed class TemplateCreationWorkflow(TemplateDocumentSelection selection
     public TemplateDocumentSelection Selection => selection;
     public TemplateVersion Version => version;
     public IReadOnlyDictionary<string, string?> ConfirmedInputs { get; set; } = new Dictionary<string, string?>();
+    public Func<IReadOnlyList<TemplatePendingReview>, CancellationToken, Task<IReadOnlyList<TemplateMemoryReviewChoice>>>?
+        ReviewHistoryAsync { get; set; }
 
     public async Task<WorkflowDraft?> GenerateAsync(MemoryScope scope, string path, string sheet, DateOnly date,
         IReadOnlyList<string> work, string instructions, MemoryProcessingMode processingMode,
@@ -22,11 +24,11 @@ public sealed class TemplateCreationWorkflow(TemplateDocumentSelection selection
         if (scope != selection.Scope || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(selection.SourcePath),
                 StringComparison.OrdinalIgnoreCase) || sheet != selection.TargetSheet)
             throw new InvalidOperationException("The creation request does not match the selected workbook.");
-        generating();
         var memo = new TemplateCurrentFact(null, new GenerationFact { Id = "memo", Content = string.Join("\n", work) });
         return await documents.GenerateAsync(selection, new TemplateDocumentInput([memo],
             ConfirmedInputs, System.Globalization.CultureInfo.CurrentCulture.Name, processingMode,
-            MemorySensitivity.Internal, processingMode == MemoryProcessingMode.ExternalAi, instructions), token);
+            MemorySensitivity.Internal, processingMode == MemoryProcessingMode.ExternalAi, instructions), synchronizing,
+            generating, ReviewHistoryAsync, token);
     }
 
     public async Task<WorkflowCheckpoint> ExportAsync(WorkflowDraft draft, IReadOnlyList<ApprovedFieldValue> fields,
@@ -41,6 +43,7 @@ public sealed class TemplateCreationWorkflow(TemplateDocumentSelection selection
         return checkpoint;
     }
 
-    public Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions) =>
-        learner.LearnAsync(checkpoint.Draft.Scope, checkpoint.Draft.Id);
+    public Task LearnExportAsync(WorkflowCheckpoint checkpoint, IReadOnlyList<string> instructions,
+        CancellationToken token = default) =>
+        learner.LearnAsync(checkpoint.Draft.Scope, checkpoint.Draft.Id, token);
 }

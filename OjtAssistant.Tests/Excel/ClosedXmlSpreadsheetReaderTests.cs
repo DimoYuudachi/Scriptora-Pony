@@ -67,6 +67,47 @@ public sealed class ClosedXmlSpreadsheetReaderTests
         Assert.Equal(2, document.Sheets.Count);
     }
 
+    [Theory]
+    [InlineData(99_999, 499_999)]
+    [InlineData(100_000, 500_000)]
+    [InlineData(100_001, 500_001)]
+    [InlineData(100_001, 500_005)]
+    public void Read_PreservesCellsAroundFormerSheetAndWorkbookLimits(int rows, int total)
+    {
+        int[] sizes = [rows, 100_000, 100_000, 100_000, total - rows - 300_000];
+        if (total == 500_005) sizes = Enumerable.Repeat(rows, 5).ToArray();
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            using (var workbook = new XLWorkbook())
+            {
+                for (int i = 0; i < sizes.Length; i++)
+                    workbook.Worksheets.Add($"Sheet{i + 1}").Cell("A1").InsertData(Enumerable.Range(1, sizes[i]));
+                workbook.SaveAs(path);
+            }
+
+            var workbookContent = new ClosedXmlSpreadsheetReader().Read(path);
+            Assert.Equal(total, workbookContent.Sheets.Sum(sheet => sheet.Cells.Count));
+            Assert.All(workbookContent.Sheets, (sheet, index) =>
+            {
+                Assert.Equal(sizes[index], sheet.Cells.Count);
+                Assert.Equal(new CellPosition(sizes[index], 1), sheet.Cells[^1].Position);
+                Assert.Equal(sizes[index].ToString(), sheet.Cells[^1].RawValue);
+            });
+            foreach (string selected in new[] { "Sheet1", "Sheet3" })
+            {
+                var (_, history) = new OjtAssistant.Application.Services.Templates.SpreadsheetContextBuilder(new())
+                    .SelectSheets(new() { Document = workbookContent, TargetSheetName = "Sheet2", ReferenceSheetNames = [selected] });
+                Assert.Equal(selected, Assert.Single(history).Name);
+                Assert.Equal(sizes[selected == "Sheet1" ? 0 : 2], history.Single().Cells.Count);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void Read_LoadsCellValue()
     {

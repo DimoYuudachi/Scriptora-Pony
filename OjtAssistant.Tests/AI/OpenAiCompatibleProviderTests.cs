@@ -228,6 +228,17 @@ public sealed class OpenAiCompatibleProviderTests
     }
 
     [Fact]
+    public async Task GenerateAsync_MarksMachineReadableContextOverflow()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(
+            HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":{"code":"context_length_exceeded"}}""") }));
+        using var client = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(client, CreateOptions());
+        var failure = await Assert.ThrowsAsync<AiProviderException>(() => provider.GenerateAsync(CreateRequest()));
+        Assert.IsType<AiCapacityException>(failure.InnerException);
+    }
+
+    [Fact]
     public async Task GenerateAsync_SupportsCancellation()
     {
         using var handler = new StubHttpMessageHandler(

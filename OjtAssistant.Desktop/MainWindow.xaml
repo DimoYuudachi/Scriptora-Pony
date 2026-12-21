@@ -50,6 +50,18 @@
                     </Expander>
                     <ComboBox ItemsSource="{Binding Candidates}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedCandidate}"/>
                 </StackPanel>
+                <Expander Header="{StaticResource Sheets.Additional}" IsEnabled="{Binding IsFileReady}">
+                    <Expander.Style><Style TargetType="Expander"><Style.Triggers>
+                        <DataTrigger Binding="{Binding AdditionalSheets.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    </Style.Triggers></Style></Expander.Style>
+                    <ScrollViewer MaxHeight="115" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding AdditionalSheets}">
+                            <ItemsControl.ItemTemplate><DataTemplate>
+                                <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected}"/>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Expander>
             </StackPanel>
         </Border>
         <StackPanel HorizontalAlignment="Right" Margin="0,18,0,0">

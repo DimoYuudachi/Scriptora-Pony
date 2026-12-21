@@ -372,52 +372,20 @@ public sealed class MemoryCandidateValidatorTests
     [InlineData("sk-test-only-000000000000")]
     [InlineData("-----BEGIN PRIVATE KEY-----")]
     [InlineData("パスワード：TEST_ONLY")]
-    public void ValidateResult_RejectsSensitiveContent(
-        string content)
+    public void ValidateResult_PreservesUserProvidedText(string content)
     {
-        var request = CreateRequest();
-
-        var candidate = CreateCandidate() with
-        {
-            Content = content
-        };
-
-        Assert.Throws<InvalidDataException>(
-            () => _validator.ValidateResult(
-                request,
-                CreateResult(request, candidate)));
+        var request = CreateRequest() with { ExplicitInstructions = [content] };
+        var candidate = CreateCandidate() with { Title = content, Content = content, Evidence = content };
+        var result = _validator.ValidateResult(request, CreateResult(request, candidate));
+        Assert.Equal(candidate, Assert.Single(result.Candidates));
     }
 
     [Fact]
-    public void ValidateResult_RejectsSensitiveEvidence()
+    public void ValidateResult_RequiresEvidenceFromTheSourceEvenForCredentialLikeText()
     {
         var request = CreateRequest();
-
-        var candidate = CreateCandidate() with
-        {
-            Evidence = "password=TEST_ONLY"
-        };
-
-        Assert.Throws<InvalidDataException>(
-            () => _validator.ValidateResult(
-                request,
-                CreateResult(request, candidate)));
-    }
-
-    [Fact]
-    public void ValidateResult_RejectsSensitiveTitle()
-    {
-        var request = CreateRequest();
-
-        var candidate = CreateCandidate() with
-        {
-            Title = "API_KEY=TEST_ONLY"
-        };
-
-        Assert.Throws<InvalidDataException>(
-            () => _validator.ValidateResult(
-                request,
-                CreateResult(request, candidate)));
+        var candidate = CreateCandidate() with { Evidence = "password=TEST_ONLY" };
+        Assert.Throws<InvalidDataException>(() => _validator.ValidateResult(request, CreateResult(request, candidate)));
     }
 
     [Theory]

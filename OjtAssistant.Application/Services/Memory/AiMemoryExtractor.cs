@@ -99,8 +99,7 @@ public sealed partial class AiMemoryExtractor : IMemoryExtractor
 
         _validator.ValidateRequest(request);
 
-        // Approved cells and explicit instructions use the same Internal classification as weekly generation.
-        if (!CanSend(MemorySensitivity.Internal))
+        if (!CanSend())
             throw new UnauthorizedAccessException("外部AIによる処理が許可されていません。");
 
         var sources = BuildSources(request);
@@ -149,7 +148,7 @@ public sealed partial class AiMemoryExtractor : IMemoryExtractor
     internal async Task<IReadOnlyList<MemoryExtractionResult>?> ExtractReportsAsync(
         IReadOnlyList<MemoryExtractionRequest> requests, CancellationToken cancellationToken)
     {
-        if (!CanSend(MemorySensitivity.Internal))
+        if (!CanSend())
             throw new UnauthorizedAccessException("外部AIによる処理が許可されていません。");
 
         var sources = requests.Select(request =>
@@ -205,19 +204,25 @@ public sealed partial class AiMemoryExtractor : IMemoryExtractor
             .Concat(request.ExplicitInstructions.Select((text, index) => (Id: $"instruction:{index}", Text: text))))
         {
             if (source.Text.Length <= 2000) { result[source.Id] = source.Text; continue; }
-            for (int offset = 0, part = 0; offset < source.Text.Length; part++)
-            {
-                var length = Math.Min(2000, source.Text.Length - offset);
-                if (char.IsHighSurrogate(source.Text[offset + length - 1]) && offset + length < source.Text.Length) length--;
-                result[$"{source.Id}:part:{part}"] = source.Text.Substring(offset, length);
-                offset += length;
-            }
+            int part = 0;
+            foreach (var segment in TextSegments(source.Text))
+                result[$"{source.Id}:part:{part++}"] = segment;
         }
         return result;
     }
 
-    private bool CanSend(MemorySensitivity sensitivity) => MemoryAccessPolicy.CanProcess(
-        sensitivity, MemorySensitivity.Internal, _processingMode, _allowExternalProcessing);
+    private bool CanSend() => MemoryAccessPolicy.CanProcess(_processingMode, _allowExternalProcessing);
+
+    private static IEnumerable<string> TextSegments(string text)
+    {
+        for (int offset = 0; offset < text.Length;)
+        {
+            int length = Math.Min(2000, text.Length - offset);
+            if (offset + length < text.Length && char.IsHighSurrogate(text[offset + length - 1])) length--;
+            yield return text.Substring(offset, length);
+            offset += length;
+        }
+    }
 
     private string BuildUserPrompt(
         MemoryExtractionRequest request, IReadOnlyDictionary<string, string> sources)
@@ -229,7 +234,7 @@ public sealed partial class AiMemoryExtractor : IMemoryExtractor
 
                 ExistingMemories = request.ExistingMemories
                     .Where(memory =>
-                        memory.Scope == request.Scope && memory.TemplateRegistrationId is null && CanSend(memory.Sensitivity) &&
+                        memory.Scope == request.Scope && memory.TemplateRegistrationId is null &&
                         memory.Status == MemoryStatus.Confirmed)
                     .Select(memory => memory.Content)
             },

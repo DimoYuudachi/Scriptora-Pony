@@ -11,6 +11,7 @@ namespace OjtAssistant.Application.Services.Workflow;
 public sealed class WorkflowRecoveryService
 {
     private readonly IWorkflowCheckpointStore _store;
+    internal IWorkflowCheckpointStore Checkpoints => _store;
 
     public WorkflowRecoveryService(
         IWorkflowCheckpointStore store)
@@ -116,6 +117,8 @@ public sealed class WorkflowRecoveryService
         var updated = checkpoint with
         {
             ApprovedFields = approvedFields.ToArray(),
+            EmptyReviewConfirmed = checkpoint.Draft.TemplateContext is not null && approvedFields.Count == 0,
+            Publication = null,
             OutputFilePath = null,
             PendingOutputHash = null,
 
@@ -137,7 +140,7 @@ public sealed class WorkflowRecoveryService
         SpreadsheetWriteResult staged, CancellationToken cancellationToken = default)
     {
         outputPath = Path.GetFullPath(outputPath);
-        if (staged.WrittenCellCount <= 0 || staged.WrittenCellCount != checkpoint.ApprovedFields.Count ||
+        if ((staged.WrittenCellCount == 0 && !checkpoint.EmptyReviewConfirmed) || staged.WrittenCellCount != checkpoint.ApprovedFields.Count ||
             string.Equals(outputPath, Path.GetFullPath(checkpoint.Draft.SourceFilePath), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("出力内容が正しくありません。");
         var hash = await DocumentWorkflowService.CalculateHashAsync(staged.OutputFilePath, cancellationToken);
@@ -221,7 +224,7 @@ public sealed class WorkflowRecoveryService
                 "元のファイルは出力結果として指定できません。");
         }
 
-        if (result.WrittenCellCount <= 0 ||
+        if ((result.WrittenCellCount == 0 && !checkpoint.EmptyReviewConfirmed) ||
             result.WrittenCellCount !=
                 checkpoint.ApprovedFields.Count)
         {
@@ -232,7 +235,7 @@ public sealed class WorkflowRecoveryService
         var updated = checkpoint with
         {
             IsCompleted = true,
-            PublishedOutputHash = checkpoint.Draft.TemplateContext is null ? null : checkpoint.PendingOutputHash,
+            PublishedOutputHash = checkpoint.Draft.TemplateContext is null && checkpoint.Publication is null ? null : checkpoint.PendingOutputHash,
             PendingOutputHash = null,
 
             OutputFilePath = outputPath,
@@ -311,12 +314,6 @@ public sealed class WorkflowRecoveryService
         WorkflowDraft draft,
         IReadOnlyList<ApprovedFieldValue> approvedFields)
     {
-        if (approvedFields.Count > 10000)
-        {
-            throw new InvalidDataException(
-                "項目数が上限を超えています。");
-        }
-
         var generatedIds = draft.Generation.Fields
             .Select(field => field.FieldId)
             .ToHashSet(StringComparer.Ordinal);

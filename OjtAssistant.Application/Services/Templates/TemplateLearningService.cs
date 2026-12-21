@@ -45,7 +45,7 @@ public sealed class TemplateLearningService(CachedTemplateAnalysisService analys
 
         var evidence = definition.GetAllFields().SelectMany(field => (field.Evidence ?? []).Select(reference =>
             new TemplateFieldEvidence(field.Id, reference.Kind, request.DocumentId, reference.SheetName,
-                reference.Range, request.ContentVersion))).ToArray();
+                reference.Range, request.ContentVersion, reference.ShapeId))).ToArray();
         return new TemplateProposal(definition, Array.AsReadOnly(evidence), fromCache);
     }
 
@@ -149,7 +149,7 @@ public sealed class TemplateLearningService(CachedTemplateAnalysisService analys
     {
         var (target, history) = SelectSheets(request);
         // Reviewed definitions are explicit input, independent of cached AI proposals.
-        new TemplateDefinitionValidator(_options).Validate(reviewedDefinition, request.Analysis);
+        new TemplateDefinitionValidator().Validate(reviewedDefinition, request.Analysis);
         var canonicalRanges = reviewedDefinition.GetAllFields().Select(field => field.Range);
         var fingerprint = TemplateStructureFingerprint.Compute(target, review.Target.Layout,
             review.Target.FixedLabels, canonicalRanges);

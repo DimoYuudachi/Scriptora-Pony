@@ -66,8 +66,9 @@ public sealed record TemplateStructureFingerprint
                 .Select(range => new { Row = Row(range.Start), Column = Column(range.Start),
                     EndRow = Row(range.End), EndColumn = Column(range.End) })
         };
-        return new TemplateStructureFingerprint(Convert.ToHexString(
-            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload))));
+        var bytes = sheet.DrawingTexts.Count == 0 ? JsonSerializer.SerializeToUtf8Bytes(payload) :
+            JsonSerializer.SerializeToUtf8Bytes(new { Layout = payload, DrawingTexts = sheet.DrawingTexts.OrderBy(item => item.ShapeId) });
+        return new TemplateStructureFingerprint(Convert.ToHexString(SHA256.HashData(bytes)));
     }
 
 }

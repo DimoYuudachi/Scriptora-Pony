@@ -31,7 +31,7 @@ internal sealed class TemplateDefinitionParser
         if (json.Length > _options.MaxResponseCharacters)
         {
             throw new TemplateAnalysisException(
-                "テンプレート分析結果が上限を超えています。");
+                "テンプレート分析結果が上限を超えています。") { CapacityExceeded = true };
         }
 
         try

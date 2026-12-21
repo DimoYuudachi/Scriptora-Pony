@@ -295,7 +295,7 @@ public sealed class HistoricalExampleExtractorTests
     }
 
     [Fact]
-    public void Extract_ExcludesRestrictedSources()
+    public void Extract_IncludesLegacyRestrictedSources()
     {
         var request = CreateRequest() with
         {
@@ -309,7 +309,7 @@ public sealed class HistoricalExampleExtractorTests
             }
         };
 
-        Assert.Empty(_extractor.Extract(request));
+        Assert.Single(_extractor.Extract(request));
     }
 
     [Fact]

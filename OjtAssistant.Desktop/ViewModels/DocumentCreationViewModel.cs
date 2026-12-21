@@ -4,6 +4,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using OjtAssistant.Application.Services.Memory;
 using OjtAssistant.Application.Services.Workflow;
 using OjtAssistant.Core.Interfaces;
 using OjtAssistant.Core.Models.Memory;
@@ -55,6 +56,12 @@ public sealed partial class DocumentCreationViewModel
     }
 
     public bool IsTemplate => _workflow is TemplateCreationWorkflow;
+    internal void SetHistoryReview(
+        Func<IReadOnlyList<TemplatePendingReview>, CancellationToken, Task<IReadOnlyList<TemplateMemoryReviewChoice>>> review)
+    {
+        if (_workflow is TemplateCreationWorkflow template) template.ReviewHistoryAsync = review;
+    }
+
     public bool IsWeekly => !IsTemplate;
     public IReadOnlyList<TemplateInputQuestion> Questions { get; } = [];
     public string InputLabel => UiText.Get(IsTemplate ? "Template.Input" : "Work.Label");
@@ -144,6 +151,7 @@ public sealed partial class DocumentCreationViewModel
     partial void OnWorkContentChanged(string value)
     {
         GenerateCommand.NotifyCanExecuteChanged();
+        InvalidateSheetDraft();
         OnPropertyChanged(nameof(IsWorkContentEmpty));
         OnPropertyChanged(nameof(InputHint));
         OnPropertyChanged(nameof(CanStartGeneration));
@@ -276,12 +284,24 @@ public sealed partial class DocumentCreationViewModel
             .Select(field => field.ToApprovedField())
             .ToArray();
 
-        if (approvedFields.Length == 0)
+        if (!IsTemplate && approvedFields.Length == 0)
         {
             StatusMessage =
                 UiText.Get("Message.047");
 
             return;
+        }
+
+        if (pages is not null)
+        {
+            foreach (var page in pages)
+            {
+                if (!page.CanExport() || !page.IsTemplate && !page.GeneratedFields.Any(field => field.IsApproved))
+                {
+                    StatusMessage = UiText.Format("Sheets.Check", page.TargetSheetName);
+                    return;
+                }
+            }
         }
 
         var dialog = new SaveFileDialog
@@ -307,11 +327,16 @@ public sealed partial class DocumentCreationViewModel
 
         try
         {
+            if (pages is not null)
+            {
+                await ExportWorkbookAsync(dialog.FileName, pages);
+                return;
+            }
             _completedCheckpoint = await _workflow.ExportAsync(_draft, approvedFields, dialog.FileName,
                 destination => OutputFilePath = destination);
             StatusMessage = UiText.Get("Message.051");
 
-            await LearnMemoryAsync(_completedCheckpoint);
+            if (!_completedCheckpoint.EmptyReviewConfirmed) await LearnMemoryAsync(_completedCheckpoint);
         }
         catch (Exception exception)
         {
@@ -329,8 +354,9 @@ public sealed partial class DocumentCreationViewModel
     /// <summary>
     /// 完了した文書から長期記憶を抽出する
     /// </summary>
-    private async Task LearnMemoryAsync(WorkflowCheckpoint checkpoint)
+    private async Task<bool> LearnMemoryAsync(WorkflowCheckpoint checkpoint, CancellationToken token = default)
     {
+        var succeeded = false;
         try
         {
             StatusMessage =
@@ -342,19 +368,28 @@ public sealed partial class DocumentCreationViewModel
                     StringSplitOptions.RemoveEmptyEntries |
                     StringSplitOptions.TrimEntries);
 
-            await _workflow.LearnExportAsync(checkpoint, instructions);
+            if (checkpoint.Publication is null)
+                await _workflow.LearnExportAsync(checkpoint, instructions);
+            else if (_settings.MemoryUserId != _scope.UserId || !MatchesWorkflow(checkpoint) ||
+                checkpoint.Publication.ConnectionHash != ConnectionHash() ||
+                await workbookPublisher!.LearnAsync(checkpoint, _settings.GetProcessingMode(), saved => LearnSavedAsync(saved, token), token: token)
+                    == WorkbookLearningState.Pending)
+                throw new UnauthorizedAccessException();
+            succeeded = true;
             CanRetryLearning = false;
             StatusMessage =
                 UiText.Get(IsTemplate ? "Template.Saved" : "Message.053");
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
         catch (Exception exception)
         {
             MemoryDiagnostics.RecordExportFailure(exception, _settings.UseChatGpt);
-            CanRetryLearning = IsTemplate;
+            CanRetryLearning = IsTemplate || checkpoint.Publication is not null;
             StatusMessage = UiText.Format("Memory.SaveFailed",
                 UiError.Message(exception, "Memory.SaveFailedDetails", chatGpt: _settings.UseChatGpt));
         }
         await RefreshMemorySaveAsync();
+        return succeeded;
     }
 
     [ObservableProperty] private bool canRetryLearning;
@@ -364,7 +399,7 @@ public sealed partial class DocumentCreationViewModel
     {
         if (!CanRetryLearning || IsBusy || _completedCheckpoint is null) return;
         IsBusy = true;
-        try { await LearnMemoryAsync(_completedCheckpoint); }
+        try { if (!_completedCheckpoint.EmptyReviewConfirmed) await LearnMemoryAsync(_completedCheckpoint); }
         finally { IsBusy = false; }
     }
 }
