@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.0-alpha.3](https://github.com/DimoYuudachi/Scriptora-Pony/compare/v0.1.0-alpha.2...v0.1.0-alpha.3) (2026-12-21)
+
+### Features
+
+* Review template fields and generate multiple worksheets in one workbook.
+
+### Bug Fixes
+
+* Allow closing the document window after saving multiple worksheets. Interrupted learning can resume on reopening.
+
 ## [0.1.0-alpha.2](https://github.com/DimoYuudachi/Scriptora-Pony/compare/v0.1.0-alpha.1...v0.1.0-alpha.2) (2026-12-04)
 
 
@@ -29,5 +39,15 @@
 * recover invalid connection profiles and preserve window branding ([61ad3cf](https://github.com/DimoYuudachi/Scriptora-Pony/commit/61ad3cfe17765257dbb7cc92f559b33b3a09a467))
 
 ## Changelog
+
+## [0.1.0-alpha.3](https://github.com/DimoYuudachi/Scriptora-Pony/compare/v0.1.0-alpha.2...v0.1.0-alpha.3) (2026-12-21)
+
+### Features
+
+* Review template fields and generate multiple worksheets in one workbook.
+
+### Bug Fixes
+
+* Allow closing the document window after saving multiple worksheets. Interrupted learning can resume on reopening.
 
 Changes are recorded by Release Please.

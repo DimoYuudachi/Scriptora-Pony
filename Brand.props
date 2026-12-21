@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Product>Scriptora Pony</Product>
     <AssemblyTitle>$(Product)</AssemblyTitle>
-    <Version>0.1.0-alpha.2</Version> <!-- x-release-please-version -->
+    <Version>0.1.0-alpha.3</Version> <!-- x-release-please-version -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>DimoYuudachi</Authors>
     <Company>$(Authors)</Company>
